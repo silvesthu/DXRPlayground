@@ -1,0 +1,41 @@
+<scene version="3.0.0">
+    <integrator type="path">
+        <integer name="max_depth" value="8"/>
+        <integer name="rr_depth" value="5"/>
+    </integrator>
+    <sensor type="perspective">
+        <float name="fov" value="75"/>
+        <transform name="to_world">
+            <lookat origin="0, 4.0, 4.0" target="0, 3.8, 0.0" up="0, 1, 0"/>
+        </transform>
+        <sampler type="independent">
+            <integer name="sample_count" value="1024"/>
+        </sampler>
+        <film type="hdrfilm">
+            <integer name="width" value="1024"/>
+            <integer name="height" value="1024"/>
+            <rfilter type="box"/>
+        </film>
+    </sensor>
+    <shape type="rectangle" id="side_square_light">
+        <transform name="to_world">
+            <scale value="0.2"/>
+            <translate y="4.2"/>
+        </transform>
+        <emitter type="area">
+            <rgb name="radiance" value="200, 200, 200"/>
+        </emitter>
+    </shape>
+    <shape type="rectangle" id="rough_conductor_plane">
+        <transform name="to_world">
+            <scale value="50.0"/>
+            <rotate x="1" angle="-90"/>
+            <translate y="3.9"/>
+        </transform>
+        <bsdf type="roughconductor">
+            <string name="distribution" value="ggx"/>
+            <float name="alpha" value="0.01"/>
+            <string name="material" value="Al"/>
+        </bsdf>
+    </shape>
+</scene>
