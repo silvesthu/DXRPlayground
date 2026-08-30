@@ -250,10 +250,10 @@ void TraceRay(inout PixelContext ioPixelContext)
 							float _blended_source_pdf			= _source_pdf;
 							Reservoir _sample_reservoir			= Reservoir::FromLight(_light_context, _target_pdf, 1.0f / _blended_source_pdf);
 							float _random01						= RandomFloat01(path_context.mRandomState);
-							if (initial_reservoir.Stream(_sample_reservoir, 1.0, _random01)) // [TODO] Skip RNG on first sample
+							if (initial_reservoir.Stream(_sample_reservoir, 1.0f, _random01)) // [TODO] Skip RNG on first sample?
 								initial_light_context			= _light_context;
 						}
-						initial_reservoir.ComputeContributionWeight(true);						
+						initial_reservoir.ComputeContributionWeight(float(initial_sample_count));
 						if (ioPixelContext.mReservoirInitialize)
 						{
 							reservoir_to_write					= initial_reservoir;
@@ -277,7 +277,7 @@ void TraceRay(inout PixelContext ioPixelContext)
 									LightContext _light_context = LightEvaluation::GenerateContext(LightEvaluation::ContextType::UV, ContextConstant::sDirectionUnused, initial_reservoir.mUV, initial_reservoir.mLightIndex, hit_context.PositionWS());
 									BSDFContext _bsdf_context	= BSDFEvaluation::GenerateContext(BSDFContext::Mode::Light, _light_context.mL, hit_context, path_context);
 									BSDFResult _bsdf_result		= BSDFEvaluation::Evaluate(_bsdf_context, hit_context, path_context);
-									float _target_pdf			= _light_context.SamplePDF() > 0 ? (RGBToLuminance(_light_context.GetLight().mEmission * _bsdf_result.mBSDF) * abs(_bsdf_context.mNdotL) / _light_context.SamplePDF()) : 0.0f;
+									float _target_pdf			= _light_context.SamplePDF() > 0.0f ? (RGBToLuminance(_light_context.GetLight().mEmission * _bsdf_result.mBSDF) * abs(_bsdf_context.mNdotL) / _light_context.SamplePDF()) : 0.0f;
 									initial_reservoir.mTargetFunction = _target_pdf;
 								}
 							}
@@ -291,7 +291,7 @@ void TraceRay(inout PixelContext ioPixelContext)
 									LightContext _light_context = LightEvaluation::GenerateContext(LightEvaluation::ContextType::UV, ContextConstant::sDirectionUnused, temporal_reservoir.mUV, temporal_reservoir.mLightIndex, hit_context.PositionWS());
 									BSDFContext _bsdf_context	= BSDFEvaluation::GenerateContext(BSDFContext::Mode::Light, _light_context.mL, hit_context, path_context);
 									BSDFResult _bsdf_result		= BSDFEvaluation::Evaluate(_bsdf_context, hit_context, path_context);
-									float _target_pdf			= _light_context.SamplePDF() > 0 ? (RGBToLuminance(_light_context.GetLight().mEmission * _bsdf_result.mBSDF) * abs(_bsdf_context.mNdotL) / _light_context.SamplePDF()) : 0.0f;
+									float _target_pdf			= _light_context.SamplePDF() > 0.0f ? (RGBToLuminance(_light_context.GetLight().mEmission * _bsdf_result.mBSDF) * abs(_bsdf_context.mNdotL) / _light_context.SamplePDF()) : 0.0f;
 									temporal_reservoir.mTargetFunction = _target_pdf;
 								}
 								Inspect::R_Prev(path_context, temporal_reservoir);
@@ -299,7 +299,7 @@ void TraceRay(inout PixelContext ioPixelContext)
 
 							reservoir.Stream(initial_reservoir, 1.0, kTrivialRandom01);
 							reservoir.Stream(temporal_reservoir, 1.0, RandomFloat01(path_context.mRandomState));
-							reservoir.ComputeContributionWeight(true);
+							reservoir.ComputeContributionWeight(temporal ? 2.0f : 1.0f);
 							reservoir_to_write					= reservoir;
 							Inspect::R_TemporalOut(path_context, reservoir_to_write);
 							break;
@@ -325,8 +325,8 @@ void TraceRay(inout PixelContext ioPixelContext)
 
 							for (uint sample_index = 0; sample_index < mConstants.mReSTIR.mSampleCountSpatial; sample_index++)
 							{
-								float r						= 5.0 * RandomFloat01(path_context.mRandomState);
-								float theta					= 2.0 * MATH_PI * RandomFloat01(path_context.mRandomState);
+								float r						= 5.0f * RandomFloat01(path_context.mRandomState);
+								float theta					= 2.0f * MATH_PI * RandomFloat01(path_context.mRandomState);
 								int x						= r * cos(theta);
 								int y						= r * sin(theta);
 
@@ -339,17 +339,17 @@ void TraceRay(inout PixelContext ioPixelContext)
 								LightContext _light_context = LightEvaluation::GenerateContext(LightEvaluation::ContextType::UV, ContextConstant::sDirectionUnused, _initial_reservoir.mUV, _initial_reservoir.mLightIndex, hit_context.PositionWS());
 								BSDFContext _bsdf_context	= BSDFEvaluation::GenerateContext(BSDFContext::Mode::Light, _light_context.mL, hit_context, path_context);
 								BSDFResult _bsdf_result		= BSDFEvaluation::Evaluate(_bsdf_context, hit_context, path_context);
-								float _target_pdf			= _light_context.SamplePDF() > 0 ? (RGBToLuminance(_light_context.GetLight().mEmission * _bsdf_result.mBSDF) * abs(_bsdf_context.mNdotL) / _light_context.SamplePDF()) : 0.0f;
+								float _target_pdf			= _light_context.SamplePDF() > 0.0f ? (RGBToLuminance(_light_context.GetLight().mEmission * _bsdf_result.mBSDF) * abs(_bsdf_context.mNdotL) / _light_context.SamplePDF()) : 0.0f;
 
 								_initial_reservoir.mTargetFunction	= _target_pdf;
 								float _random01						= RandomFloat01(path_context.mRandomState);
-								spatial_reservoir.Stream(_initial_reservoir, 1.0, _random01);
+								spatial_reservoir.Stream(_initial_reservoir, 1.0f, _random01);
 							}
-							spatial_reservoir.ComputeContributionWeight(true);
+							spatial_reservoir.ComputeContributionWeight(float(mConstants.mReSTIR.mSampleCountSpatial));
 
-							reservoir.Stream(temporal_reservoir, 1.0, kTrivialRandom01);
-							reservoir.Stream(spatial_reservoir, 1.0, RandomFloat01(path_context.mRandomState));
-							reservoir.ComputeContributionWeight(true);
+							reservoir.Stream(temporal_reservoir, 1.0f, kTrivialRandom01);
+							reservoir.Stream(spatial_reservoir, 1.0f, RandomFloat01(path_context.mRandomState));
+							reservoir.ComputeContributionWeight(mConstants.mReSTIR.mSampleCountSpatial > 0 ? 2.0f : 1.0f);
 							reservoir_to_write				= reservoir;
 							Inspect::R_Spatial(path_context, reservoir_to_write);
 							break;

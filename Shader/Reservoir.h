@@ -16,8 +16,6 @@ struct Reservoir
 
 	float			mWeightSum;					// Sum of resampling weight, \sum w_i
 
-	float			mM;							// Sample count, M
-
 	bool			IsValid()					{ return mLightIndex != ContextConstant::sLightIndexInvalid; }
 
 	static Reservoir Generate()
@@ -28,7 +26,6 @@ struct Reservoir
 		reservoir.mTargetFunction				= 0.0f;
 		reservoir.mContributionWeight			= 0.0f;
 		reservoir.mWeightSum					= 0.0f;
-		reservoir.mM							= 0.0f;
 		return reservoir;
 	}
 
@@ -40,7 +37,6 @@ struct Reservoir
 		reservoir.mTargetFunction				= inTargetFunction;
 		reservoir.mContributionWeight			= inContributionWeight;
 		reservoir.mWeightSum					= 0.0f;
-		reservoir.mM							= 0.0f;
 		return reservoir;
 	}
 
@@ -57,8 +53,6 @@ struct Reservoir
 		float resampling_weight					= inMISWeight * inReservoir.mTargetFunction * inReservoir.mContributionWeight;
 		mWeightSum								+= resampling_weight;
 
-		mM										+= 1;
-
 		bool select_sample						= inRandom01 * mWeightSum < resampling_weight; // [TODO] Notes on < or <=
 		if (select_sample)
 		{
@@ -71,11 +65,11 @@ struct Reservoir
 	}
 
 	// See also RTXDI_FinalizeResampling in RTXDI
-	void			ComputeContributionWeight(bool inNormalizeMISWeight)
+	void			ComputeContributionWeight(float inNormalizationDenominator)
 	{
 		// Unbiased contribution weight (UCW), W_X = \sum w_i / \hat{p}(X) in [Wyman2023]
-		mContributionWeight						= (mTargetFunction == 0.0) ? 0.0 : mWeightSum / mTargetFunction;
-		mContributionWeight						/= (mM > 1 && inNormalizeMISWeight) ? mM : 1.0;
+		float denominator						= mTargetFunction * inNormalizationDenominator;
+		mContributionWeight						= (denominator == 0.0) ? 0.0 : mWeightSum / denominator;
 	}
 
 	uint4 Pack()

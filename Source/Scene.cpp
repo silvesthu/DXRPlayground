@@ -517,6 +517,7 @@ std::vector<ScenePreset> ScenePreset::sPresets =
 
 	// RIS and ReSTIR
 	ScenePreset().Name("VeachMISManyLight").Path("Asset/Comparison/benedikt-bitterli/veach-mis-manylight/scene_ggx_v3.xml").EmissionBoost(1E4f),
+	ScenePreset().Name("ReSTIRBiasTemporal").Path("Asset/Test/restir-bias-temporal/scene_v3.xml").EmissionBoost(1E4f),
 	ScenePreset().Name("Arcade").Path("Asset/Comparison/RTXDI-Assets/Arcade/Arcade.gltf").CameraPosition(glm::vec4(-1.658f, 1.577f, 1.69f, 0.0f)).CameraDirection(glm::vec4(-0.9645f, 1.2672f, 1.0396f, 0.0f) - glm::vec4(-1.658f, 1.577f, 1.69f, 0.0f)).EmissionBoost(1E6f),
 
 	// Complex scenes
@@ -536,7 +537,7 @@ std::vector<ScenePreset> ScenePreset::sPresets =
 	ScenePreset().Name("IES").Path("Asset/IES/007cfb11e343e2f42e3b476be4ab684e/scene_v3.xml"),
 };
 
-int ScenePreset::sCurrentIndex = sFindIndex("VeachMIS");
+int ScenePreset::sCurrentIndex = sFindIndex("ReSTIRBiasTemporal");
 int ScenePreset::sPreviousIndex = ScenePreset::sCurrentIndex;
 
 bool Scene::LoadDummy(SceneContent& ioSceneContent)
