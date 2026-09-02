@@ -508,6 +508,7 @@ std::vector<ScenePreset> ScenePreset::sPresets =
 	ScenePreset().Name("CornellBoxTeapot").Path("Asset/Comparison/benedikt-bitterli/cornell-box-teapot/scene_v3.xml").EmissionBoost(1E4f),
 	ScenePreset().Name("CornellBoxMonkey").Path("Asset/Comparison/benedikt-bitterli/cornell-box-monkey/scene_v3.xml").EmissionBoost(1E4f),
 	ScenePreset().Name("CornellBoxDragon").Path("Asset/Comparison/benedikt-bitterli/cornell-box-dragon/scene_v3.xml").EmissionBoost(1E4f).DensityBoost(150.0f).CameraAnimationPath("Asset/Comparison/benedikt-bitterli/cornell-box-dragon/camera_animation.gltf"),
+	ScenePreset().Name("CornellBoxStanfordDragon").Path("Asset/Comparison/benedikt-bitterli/cornell-box-stanford-dragon/scene.xml").EmissionBoost(1E4f).DensityBoost(150.0f),
 	ScenePreset().Name("CornellBoxVDB").Path("Asset/Comparison/benedikt-bitterli/cornell-box-vdb/scene_v3.xml").EmissionBoost(1E4f).DensityBoost(10.0f),
 	ScenePreset().Name("CornellBoxLSS").Path("Asset/Comparison/benedikt-bitterli/cornell-box-lss/scene_v3.xml").EmissionBoost(1E4f),
 	ScenePreset().Name("CornellBoxSphereSurface").Path("Asset/Comparison/benedikt-bitterli/cornell-box-spheresurface/scene_v3.xml").EmissionBoost(1E4f),
@@ -518,6 +519,7 @@ std::vector<ScenePreset> ScenePreset::sPresets =
 	// RIS and ReSTIR
 	ScenePreset().Name("VeachMISManyLight").Path("Asset/Comparison/benedikt-bitterli/veach-mis-manylight/scene_ggx_v3.xml").EmissionBoost(1E4f),
 	ScenePreset().Name("ReSTIRBiasTemporal").Path("Asset/Test/restir-bias-temporal/scene_v3.xml").EmissionBoost(1E4f),
+	ScenePreset().Name("ReSTIRBiasSpatialSupport").Path("Asset/Test/restir-bias-spatial-support/scene_v3.xml").EmissionBoost(1E4f),
 	ScenePreset().Name("Arcade").Path("Asset/Comparison/RTXDI-Assets/Arcade/Arcade.gltf").CameraPosition(glm::vec4(-1.658f, 1.577f, 1.69f, 0.0f)).CameraDirection(glm::vec4(-0.9645f, 1.2672f, 1.0396f, 0.0f) - glm::vec4(-1.658f, 1.577f, 1.69f, 0.0f)).EmissionBoost(1E6f),
 
 	// Complex scenes
@@ -537,7 +539,7 @@ std::vector<ScenePreset> ScenePreset::sPresets =
 	ScenePreset().Name("IES").Path("Asset/IES/007cfb11e343e2f42e3b476be4ab684e/scene_v3.xml"),
 };
 
-int ScenePreset::sCurrentIndex = sFindIndex("ReSTIRBiasTemporal");
+int ScenePreset::sCurrentIndex = sFindIndex("VeachMISManyLight");
 int ScenePreset::sPreviousIndex = ScenePreset::sCurrentIndex;
 
 bool Scene::LoadDummy(SceneContent& ioSceneContent)
@@ -816,6 +818,79 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 				return "";
 
 			return str;
+		};
+
+	static auto load_transform = [](tinyxml2::XMLElement* inTransform)
+		{
+			auto load_vector = [](tinyxml2::XMLElement* inElement, float inDefault)
+				{
+					glm::vec3 value(inDefault);
+					if (const char* value_attribute = inElement->Attribute("value"))
+					{
+						gAssert(inElement->Attribute("x") == nullptr);
+						gAssert(inElement->Attribute("y") == nullptr);
+						gAssert(inElement->Attribute("z") == nullptr);
+
+						glm::vec3 parsed(inDefault);
+						int received = std::sscanf(value_attribute, "%f,%f,%f", &parsed.x, &parsed.y, &parsed.z);
+						if (received != 3)
+						{
+							glm::vec3 whitespace_parsed(inDefault);
+							int whitespace_received = std::sscanf(value_attribute, "%f %f %f", &whitespace_parsed.x, &whitespace_parsed.y, &whitespace_parsed.z);
+							if (whitespace_received > received)
+							{
+								received = whitespace_received;
+								parsed = whitespace_parsed;
+							}
+						}
+
+						if (received == 1)
+							return glm::vec3(parsed.x);
+
+						gAssert(received == 3);
+						if (received == 3)
+							return parsed;
+
+						return value;
+					}
+
+					gFromString(inElement->Attribute("x"), value.x);
+					gFromString(inElement->Attribute("y"), value.y);
+					gFromString(inElement->Attribute("z"), value.z);
+					return value;
+				};
+
+			glm::mat4x4 matrix = glm::mat4x4(1.0f);
+			for (tinyxml2::XMLElement* operation = inTransform->FirstChildElement(); operation != nullptr; operation = operation->NextSiblingElement())
+			{
+				std::string_view operation_name = operation->Name();
+				if (operation_name == "matrix")
+				{
+					glm::mat4x4 operation_matrix = glm::mat4x4(1.0f);
+					gFromString(operation->Attribute("value"), operation_matrix);
+					matrix = operation_matrix * matrix;
+				}
+				else if (operation_name == "scale")
+					matrix = glm::scale(glm::mat4x4(1.0f), load_vector(operation, 1.0f)) * matrix;
+				else if (operation_name == "translate")
+					matrix = glm::translate(glm::mat4x4(1.0f), load_vector(operation, 0.0f)) * matrix;
+				else if (operation_name == "rotate")
+				{
+					glm::vec3 axis = load_vector(operation, 0.0f);
+					const char* angle_attribute = operation->Attribute("angle");
+					gAssert(angle_attribute != nullptr);
+					float angle = 0.0f;
+					gFromString(angle_attribute, angle);
+
+					gAssert(glm::dot(axis, axis) > 0.0f);
+					if (glm::dot(axis, axis) > 0.0f)
+						matrix = glm::rotate(glm::mat4x4(1.0f), glm::radians(angle), axis) * matrix;
+				}
+				else
+					gAssert(false);
+			}
+
+			return matrix;
 		};
 
 	tinyxml2::XMLDocument doc;
@@ -1255,15 +1330,13 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 		}
 
 		// Transform
-		glm::mat4x4 matrix = glm::mat4x4(1.0f);
+		glm::mat4x4 matrix(1.0f);
 		{
 			if (tinyxml2::XMLElement* transform = shape->FirstChildElement("transform"))
 			{
 				std::string_view transform_name = transform->Attribute("name");
 				gAssert(transform_name == "to_world");
-
-				std::string_view matrix_value = transform->FirstChildElement("matrix")->Attribute("value");
-				gFromString(matrix_value.data(), matrix);
+				matrix = load_transform(transform);
 			}
 			else if (tinyxml2::XMLElement* center_element = shape->FirstChildElement("point"))
 			{
@@ -1425,9 +1498,8 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 	if (sensor != nullptr)
 	{
 		tinyxml2::XMLElement* transform = get_first_child_element_by_name_attribute(sensor, "to_world");
-		glm::mat4x4 matrix = glm::mat4x4(1.0f);
-		gFromString(transform->FirstChildElement("matrix")->Attribute("value"), matrix);
-		ioSceneContent.mCameraTransform = matrix;
+		gAssert(transform != nullptr);
+		ioSceneContent.mCameraTransform = load_transform(transform);
 
 		float fov = 90.0f;
 		gFromString(get_child_value(sensor, "fov").data(), fov);
