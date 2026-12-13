@@ -136,6 +136,7 @@ target_include_directories(DXRPlayground PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/Source/Thirdparty/imgui
   ${CMAKE_CURRENT_SOURCE_DIR}/Source/Thirdparty/openvdb
   ${CMAKE_CURRENT_SOURCE_DIR}/Source/Thirdparty/tinybvh
+  "$(NuGetPackageRoot)microsoft.direct3d.d3d12/1.619.2/build/native/include/d3dx12"
 )
 
 target_compile_definitions(DXRPlayground PRIVATE
@@ -181,7 +182,7 @@ target_compile_features(DXRPlayground PRIVATE cxx_std_20)
 
 # Keep generated VS post-build commands aligned with the original vcxproj.
 add_custom_command(TARGET DXRPlayground POST_BUILD
-  COMMAND call "$(ProjectDir)..\\PostBuild.bat" "$(ProjectDir)" "$(TargetDir)"
+  COMMAND call "${CMAKE_CURRENT_SOURCE_DIR}/PostBuild.bat" "$(ProjectDir)" "$(TargetDir)" "${CMAKE_CURRENT_SOURCE_DIR}"
   VERBATIM
 )
 

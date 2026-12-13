@@ -3,22 +3,24 @@ setlocal
 
 set "ProjectDir=%~1"
 set "TargetDir=%~2"
+set "SourceDir=%~3"
+if not defined SourceDir set "SourceDir=%ProjectDir%.."
 
 REM Prepare Shader
-mkdir "%ProjectDir%..\Shader\nvapi"
-copy "%ProjectDir%..\Source\Thirdparty\nvapi\nvHLSLExtns.h" "%ProjectDir%..\Shader\nvapi"
-copy "%ProjectDir%..\Source\Thirdparty\nvapi\nvHLSLExtnsInternal.h" "%ProjectDir%..\Shader\nvapi"
-copy "%ProjectDir%..\Source\Thirdparty\nvapi\nvShaderExtnEnums.h" "%ProjectDir%..\Shader\nvapi"
-mkdir "%ProjectDir%..\Shader\ShaderToHuman"
-copy "%ProjectDir%..\Source\Thirdparty\ShaderToHuman\docs\include\*.hlsl" "%ProjectDir%..\Shader\ShaderToHuman"
-mkdir "%ProjectDir%..\Shader\nanovdb"
-copy "%ProjectDir%..\Source\Thirdparty\openvdb\nanovdb\PNanoVDB.h" "%ProjectDir%..\Shader\nanovdb"
+mkdir "%SourceDir%\Shader\nvapi"
+copy "%SourceDir%\Source\Thirdparty\nvapi\nvHLSLExtns.h" "%SourceDir%\Shader\nvapi"
+copy "%SourceDir%\Source\Thirdparty\nvapi\nvHLSLExtnsInternal.h" "%SourceDir%\Shader\nvapi"
+copy "%SourceDir%\Source\Thirdparty\nvapi\nvShaderExtnEnums.h" "%SourceDir%\Shader\nvapi"
+mkdir "%SourceDir%\Shader\ShaderToHuman"
+copy "%SourceDir%\Source\Thirdparty\ShaderToHuman\docs\include\*.hlsl" "%SourceDir%\Shader\ShaderToHuman"
+mkdir "%SourceDir%\Shader\nanovdb"
+copy "%SourceDir%\Source\Thirdparty\openvdb\nanovdb\PNanoVDB.h" "%SourceDir%\Shader\nanovdb"
 
 REM Prepare Asset
-if not exist "%ProjectDir%..\Asset\ArPragueSkyModelGround\SkyModelDataset.dat" powershell Expand-Archive "%ProjectDir%..\Asset\ArPragueSkyModelGround\SkyModelDataset.zip" -DestinationPath "%ProjectDir%..\Asset\ArPragueSkyModelGround"
+if not exist "%SourceDir%\Asset\ArPragueSkyModelGround\SkyModelDataset.dat" powershell Expand-Archive "%SourceDir%\Asset\ArPragueSkyModelGround\SkyModelDataset.zip" -DestinationPath "%SourceDir%\Asset\ArPragueSkyModelGround"
 
 REM Link Asset
-if not exist "%TargetDir%Shader" mklink /D "%TargetDir%Shader" "%ProjectDir%..\Shader"
-if not exist "%TargetDir%Asset" mklink /D "%TargetDir%Asset" "%ProjectDir%..\Asset"
+if not exist "%TargetDir%Shader" mklink /D "%TargetDir%Shader" "%SourceDir%\Shader"
+if not exist "%TargetDir%Asset" mklink /D "%TargetDir%Asset" "%SourceDir%\Asset"
 
 exit /B 0

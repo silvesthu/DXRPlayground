@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "status": "complete",
+  "scene": {
+    "preset": "ReSTIRBiasTemporal",
+    "sourcePath": "Asset/Test/restir-bias-temporal/scene_v3.xml",
+    "instanceCount": 3,
+    "lightCount": 2,
+    "dummyFallback": false
+  },
+  "width": 64,
+  "height": 64,
+  "settledFrames": 8,
+  "effectiveConfig": {
+    "restirEnabled": true,
+    "initialSamples": 1,
+    "temporalSamples": 1,
+    "spatialSamples": 0,
+    "sampleMode": "Light",
+    "accumulationMode": "Average",
+    "recursionDepthMax": 1,
+    "seedPolicy": "PixelContext::RandomSeed=(x*1973+y*9277+frameIndex*26699)|1; fresh process starts frameIndex at 0"
+  },
+  "output": {
+    "format": "rgba32f",
+    "channels": [
+      "R",
+      "G",
+      "B",
+      "A"
+    ],
+    "endianness": "little",
+    "rowOrder": "top-left-first",
+    "linear": true,
+    "colorStage": "ScreenColorTexture after Average accumulation and before composite/tonemap",
+    "preExposure": 0.0001
+  },
+  "captures": {
+    "first": {
+      "file": "first.rgba32f",
+      "frameIndex": 0,
+      "accumulatedFrames": 1,
+      "frameWeight": 1,
+      "nonFiniteValues": 0
+    },
+    "settled": {
+      "file": "settled.rgba32f",
+      "frameIndex": 7,
+      "accumulatedFrames": 8,
+      "frameWeight": 0.125,
+      "nonFiniteValues": 0
+    }
+  }
+}

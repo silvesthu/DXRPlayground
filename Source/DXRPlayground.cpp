@@ -4,6 +4,9 @@
 #include "Color.h"
 #include "Scene.h"
 #include "GUI.h"
+#include "RenderValidation.h"
+#include <shellapi.h>
+#pragma comment(lib, "Shell32.lib")
 
 #include "Atmosphere.h"
 #include "Cloud.h"
@@ -207,15 +210,75 @@ int WinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, PSTR lpCmdLine
 	HWND hwnd = 0;
 	WNDCLASSEX wc = {};
 
-	if (lpCmdLine != nullptr && std::string_view(lpCmdLine).starts_with("-headless"))
+	int argument_count = 0;
+	LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &argument_count);
+	std::string validation_error;
+	if (arguments == nullptr || !gRenderValidation.ParseCommandLine(argument_count, arguments, validation_error))
+	{
+		std::string message = arguments == nullptr ? "Could not parse process command line arguments" : validation_error;
+		gRenderValidation.Fail(arguments == nullptr ? 2 : gRenderValidation.ExitCode(), message);
+		LocalFree(arguments);
+		return gRenderValidation.ExitCode();
+	}
+	bool validation_mode = gRenderValidation.IsEnabled();
+
+	if ((lpCmdLine != nullptr && std::string_view(lpCmdLine).starts_with("-headless")) || validation_mode)
 		gHeadless = true;
+
+	if (validation_mode)
+	{
+		const auto& options = gRenderValidation.Options();
+		auto preset_iter = std::find_if(ScenePreset::sPresets.begin(), ScenePreset::sPresets.end(), [&options](const ScenePreset& inPreset) { return inPreset.mName == options.mScenePreset; });
+		if (preset_iter == ScenePreset::sPresets.end())
+		{
+			gRenderValidation.Fail(2, std::format("Validation scene preset was not found: {}", options.mScenePreset));
+			LocalFree(arguments);
+			return gRenderValidation.ExitCode();
+		}
+		ScenePreset::sCurrentIndex = static_cast<int>(preset_iter - ScenePreset::sPresets.begin());
+		std::error_code path_error;
+		std::filesystem::path source_path = std::filesystem::absolute(std::filesystem::path(preset_iter->mPath), path_error);
+		std::error_code current_path_error;
+		std::filesystem::path current_path = std::filesystem::current_path(current_path_error);
+		std::error_code exists_error;
+		bool source_exists = !path_error && std::filesystem::exists(source_path, exists_error);
+		if (!preset_iter->mPath.empty() && (path_error || exists_error || !source_exists))
+		{
+			std::string message = std::format("Validation scene source asset is unavailable: preset='{}', source='{}', resolved='{}', cwd='{}', absoluteError='{}', existsError='{}'\n",
+				options.mScenePreset,
+				preset_iter->mPath,
+				source_path.string(),
+				current_path.string(),
+				path_error ? path_error.message() : "none",
+				exists_error ? exists_error.message() : "none");
+			gRenderValidation.Fail(3, message);
+			LocalFree(arguments);
+			return gRenderValidation.ExitCode();
+		}
+		gRenderer.mScreenSize = options.mScreenSize;
+		gRenderer.mFrameCount = static_cast<int>(options.mSettledFrameCount);
+		gRenderer.mFrameUnlimited = false;
+		gRenderer.mFramePaused = false;
+		if (!gRenderValidation.Begin(validation_error))
+		{
+			gRenderValidation.Fail(gRenderValidation.ExitCode(), validation_error);
+			LocalFree(arguments);
+			return gRenderValidation.ExitCode();
+		}
+	}
+	LocalFree(arguments);
 
 	CPUTimingScope application_timing_scope;
 	application_timing_scope.mTraceName = "Application";
-	application_timing_scope.mFileName = gHeadless ? "stat.txt" : "";
+	application_timing_scope.mFileName = gHeadless && !validation_mode ? "stat.txt" : "";
 
 	int error_code = sStartup(wc, hwnd);
-	if (error_code != 0) return error_code;
+	if (error_code != 0)
+	{
+		if (validation_mode)
+			gRenderValidation.Fail(error_code, std::format("Startup failed with code {}", error_code));
+		return error_code;
+	}
 
 	// Main loop
 	MSG msg;
@@ -279,7 +342,9 @@ int WinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, PSTR lpCmdLine
 		}
 	}
 
-	return 0;
+	if (validation_mode && !gRenderValidation.IsComplete() && gRenderValidation.ExitCode() == 0)
+		gRenderValidation.Fail(5, "Renderer exited before the requested settled capture");
+	return validation_mode ? gRenderValidation.ExitCode() : 0;
 }
 
 int sStartup(WNDCLASSEX& wc, HWND& hwnd)
@@ -292,7 +357,7 @@ int sStartup(WNDCLASSEX& wc, HWND& hwnd)
 		gConfigs.mUseTexture = false;
 		gDisplaySettings.mVsync = false;
 		gConstants.mOffsetMode = OffsetMode::Random;
-		gRenderer.mRuntime.mScreenColorTexture.mFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+		gRenderer.mRuntime.mScreenColorTexture.mFormat = gRenderValidation.IsEnabled() ? DXGI_FORMAT_R32G32B32A32_FLOAT : DXGI_FORMAT_R16G16B16A16_FLOAT;
 	}
 	else
 	{
@@ -371,6 +436,40 @@ int sStartup(WNDCLASSEX& wc, HWND& hwnd)
 	// Load Scene
 	sLoadScene(true);
 
+	if (gRenderValidation.IsEnabled())
+	{
+		const auto& options = gRenderValidation.Options();
+		const auto& scene_content = gScene.GetSceneContent();
+		bool dummy_fallback = scene_content.mInstanceInfos.size() == 1 && scene_content.mInstanceInfos.front().mName == "DummyInstance";
+		if (!ScenePreset::sCurrent().mPath.empty() && (scene_content.mInstanceDatas.empty() || dummy_fallback))
+		{
+			gTrace("Validation scene load did not produce usable geometry\n");
+			gRenderValidation.Fail(5, "Validation scene did not load real geometry for a source-backed preset");
+			gHeadlessDone = true;
+		}
+		else
+		{
+			gConstants.mReSTIR.mEnabled = options.mReSTIREnabled;
+			gConstants.mReSTIR.mInitialSampleCount = options.mInitialSampleCount;
+			gConstants.mReSTIR.mSampleCountTemporal = options.mTemporalSampleCount;
+			gConstants.mReSTIR.mSampleCountSpatial = options.mSpatialSampleCount;
+			gConstants.mSampleMode = options.mSampleMode;
+			gConstants.mAccumulationMode = AccumulationMode::Average;
+			gConstants.mVisualizeMode = VisualizeMode::None;
+			gConstants.mDebugFlag = DebugFlag::None;
+			gConstants.mOffsetMode = OffsetMode::Random;
+			gConstants.mCurrentFrameIndex = 0;
+			gConstants.mCurrentFrameWeight = 1.0f;
+			gConstants.mSequenceEnabled = 0;
+			gConstants.mSequenceFrameIndex = 0;
+			gRenderer.mSequenceFrameRecording = -1;
+			gRenderer.mSequenceDumpPNG = false;
+			gRenderer.mFrameResetRequested = true;
+			std::string source_path(ScenePreset::sCurrent().mPath);
+			gRenderValidation.SetSceneInfo(ScenePreset::sCurrent().mName, source_path, static_cast<uint>(scene_content.mInstanceDatas.size()), static_cast<uint>(scene_content.mLights.size()), gConstants.mRecursionDepthCountMax, dummy_fallback);
+		}
+	}
+
 	// Features (rely on ImGui, Scene)
 	gAtmosphere.Initialize();
 	gCloud.Initialize();
@@ -405,7 +504,7 @@ int sStartup(WNDCLASSEX& wc, HWND& hwnd)
 		::UpdateWindow(hwnd);
 	}
 
-	if (gHeadless)
+	if (gHeadless && !gRenderValidation.IsEnabled())
 	{
 		// Start Sequence
 		gConstants.mSequenceEnabled = 1;
@@ -860,6 +959,19 @@ void sRender()
 		gGPUTiming.FrameEnd(command_list, gRenderer.mRuntime.mQueryBuffer.mReadbackResource[gGetFrameContextIndex()].Get());
 		gCommandList->Close();
 		gCommandQueue->ExecuteCommandLists(1, reinterpret_cast<ID3D12CommandList* const*>(&gCommandList));
+	}
+
+	if (gRenderValidation.IsEnabled() && gRenderValidation.ExitCode() == 0)
+	{
+		std::string capture_error;
+		if (!gRenderValidation.CaptureFrame(gCommandQueue, gRenderer.mRuntime.mScreenColorTexture.mResource.Get(), static_cast<uint>(gConstants.mCurrentFrameIndex), gConstants.mCurrentFrameWeight, capture_error))
+		{
+			gTrace(std::format("Render validation capture failed: {}\n", capture_error));
+			gRenderValidation.Fail(4, capture_error);
+			gHeadlessDone = true;
+		}
+		else if (gRenderValidation.IsComplete())
+			gHeadlessDone = true;
 	}
 
 	// Dump Texture

@@ -1,0 +1,292 @@
+{
+  "schemaVersion": 1,
+  "defaultBaseline": "agent-generic-all-64px-8f-r2",
+  "cases": [
+    {
+      "name": "cornell-surface",
+      "group": "core",
+      "default": true,
+      "scene": "CornellBox",
+      "source": "Asset/Comparison/benedikt-bitterli/cornell-box/scene_v3.xml",
+      "sampleMode": "MIS",
+      "restirEnabled": false,
+      "initial": 1,
+      "temporal": 0,
+      "spatial": 0,
+      "checks": {
+        "minInstances": 1,
+        "minLights": 1,
+        "minMeanAbsolute": 1e-9
+      }
+    },
+    {
+      "name": "cornell-medium",
+      "group": "core",
+      "default": true,
+      "scene": "CornellBoxVDB",
+      "source": "Asset/Comparison/benedikt-bitterli/cornell-box-vdb/scene_v3.xml",
+      "sampleMode": "MIS",
+      "restirEnabled": false,
+      "initial": 1,
+      "temporal": 0,
+      "spatial": 0,
+      "checks": {
+        "minInstances": 1,
+        "minLights": 1,
+        "minMeanAbsolute": 1e-9
+      }
+    },
+    {
+      "name": "bruneton-atmosphere",
+      "group": "atmosphere",
+      "default": false,
+      "scene": "Bruneton17",
+      "source": "Asset/primitives/sphere.obj",
+      "sampleMode": "MIS",
+      "restirEnabled": false,
+      "initial": 1,
+      "temporal": 0,
+      "spatial": 0,
+      "checks": {
+        "minInstances": 1,
+        "minMeanAbsolute": 1e-9
+      }
+    },
+    {
+      "name": "di-no-reuse",
+      "group": "di",
+      "default": true,
+      "scene": "ReSTIRBiasTemporal",
+      "source": "Asset/Test/restir-bias-temporal/scene_v3.xml",
+      "sampleMode": "Light",
+      "restirEnabled": false,
+      "initial": 1,
+      "temporal": 0,
+      "spatial": 0,
+      "checks": {
+        "minInstances": 1,
+        "minLights": 1,
+        "minMeanAbsolute": 1e-9,
+        "minFirstSettledChange": 0.000001
+      }
+    },
+    {
+      "name": "di-initial",
+      "group": "di",
+      "default": true,
+      "scene": "ReSTIRBiasTemporal",
+      "source": "Asset/Test/restir-bias-temporal/scene_v3.xml",
+      "sampleMode": "Light",
+      "restirEnabled": true,
+      "initial": 1,
+      "temporal": 0,
+      "spatial": 0,
+      "checks": {
+        "minInstances": 1,
+        "minLights": 1,
+        "minMeanAbsolute": 1e-9,
+        "minFirstSettledChange": 0.000001
+      }
+    },
+    {
+      "name": "di-temporal",
+      "group": "di",
+      "default": true,
+      "scene": "ReSTIRBiasTemporal",
+      "source": "Asset/Test/restir-bias-temporal/scene_v3.xml",
+      "sampleMode": "Light",
+      "restirEnabled": true,
+      "initial": 1,
+      "temporal": 1,
+      "spatial": 0,
+      "checks": {
+        "minInstances": 1,
+        "minLights": 1,
+        "minMeanAbsolute": 1e-9,
+        "minFirstSettledChange": 0.000001
+      }
+    },
+    {
+      "name": "di-spatial-no-reuse",
+      "group": "di",
+      "default": true,
+      "scene": "ReSTIRBiasSpatialSupport",
+      "source": "Asset/Test/restir-bias-spatial-support/scene_v3.xml",
+      "sampleMode": "Light",
+      "restirEnabled": false,
+      "initial": 1,
+      "temporal": 0,
+      "spatial": 0,
+      "checks": {
+        "minInstances": 1,
+        "minLights": 1,
+        "minMeanAbsolute": 1e-9,
+        "minFirstSettledChange": 0.000001
+      }
+    },
+    {
+      "name": "di-spatial-initial",
+      "group": "di",
+      "default": true,
+      "scene": "ReSTIRBiasSpatialSupport",
+      "source": "Asset/Test/restir-bias-spatial-support/scene_v3.xml",
+      "sampleMode": "Light",
+      "restirEnabled": true,
+      "initial": 1,
+      "temporal": 0,
+      "spatial": 0,
+      "checks": {
+        "minInstances": 1,
+        "minLights": 1,
+        "minMeanAbsolute": 1e-9,
+        "minFirstSettledChange": 0.000001
+      }
+    },
+    {
+      "name": "di-spatial",
+      "group": "di",
+      "default": true,
+      "scene": "ReSTIRBiasSpatialSupport",
+      "source": "Asset/Test/restir-bias-spatial-support/scene_v3.xml",
+      "sampleMode": "Light",
+      "restirEnabled": true,
+      "initial": 1,
+      "temporal": 0,
+      "spatial": 8,
+      "checks": {
+        "minInstances": 1,
+        "minLights": 1,
+        "minMeanAbsolute": 1e-9,
+        "minFirstSettledChange": 0.000001
+      }
+    },
+    {
+      "name": "di-combined",
+      "group": "di",
+      "default": true,
+      "scene": "ReSTIRBiasSpatialSupport",
+      "source": "Asset/Test/restir-bias-spatial-support/scene_v3.xml",
+      "sampleMode": "Light",
+      "restirEnabled": true,
+      "initial": 1,
+      "temporal": 1,
+      "spatial": 8,
+      "checks": {
+        "minInstances": 1,
+        "minLights": 1,
+        "minMeanAbsolute": 1e-9,
+        "minFirstSettledChange": 0.000001
+      }
+    },
+    {
+      "name": "many-light-initial",
+      "group": "many-light",
+      "default": false,
+      "scene": "VeachMISManyLight",
+      "source": "Asset/Comparison/benedikt-bitterli/veach-mis-manylight/scene_ggx_v3.xml",
+      "sampleMode": "Light",
+      "restirEnabled": true,
+      "initial": 1,
+      "temporal": 0,
+      "spatial": 0,
+      "checks": {
+        "minInstances": 1,
+        "minLights": 1,
+        "minMeanAbsolute": 1e-9,
+        "minFirstSettledChange": 0.000001
+      }
+    },
+    {
+      "name": "many-light-temporal",
+      "group": "many-light",
+      "default": false,
+      "scene": "VeachMISManyLight",
+      "source": "Asset/Comparison/benedikt-bitterli/veach-mis-manylight/scene_ggx_v3.xml",
+      "sampleMode": "Light",
+      "restirEnabled": true,
+      "initial": 1,
+      "temporal": 1,
+      "spatial": 0,
+      "checks": {
+        "minInstances": 1,
+        "minLights": 1,
+        "minMeanAbsolute": 1e-9,
+        "minFirstSettledChange": 0.000001
+      }
+    },
+    {
+      "name": "many-light-spatial",
+      "group": "many-light",
+      "default": false,
+      "scene": "VeachMISManyLight",
+      "source": "Asset/Comparison/benedikt-bitterli/veach-mis-manylight/scene_ggx_v3.xml",
+      "sampleMode": "Light",
+      "restirEnabled": true,
+      "initial": 1,
+      "temporal": 0,
+      "spatial": 8,
+      "checks": {
+        "minInstances": 1,
+        "minLights": 1,
+        "minMeanAbsolute": 1e-9,
+        "minFirstSettledChange": 0.000001
+      }
+    },
+    {
+      "name": "many-light-combined",
+      "group": "many-light",
+      "default": false,
+      "scene": "VeachMISManyLight",
+      "source": "Asset/Comparison/benedikt-bitterli/veach-mis-manylight/scene_ggx_v3.xml",
+      "sampleMode": "Light",
+      "restirEnabled": true,
+      "initial": 1,
+      "temporal": 1,
+      "spatial": 8,
+      "checks": {
+        "minInstances": 1,
+        "minLights": 1,
+        "minMeanAbsolute": 1e-9,
+        "minFirstSettledChange": 0.000001
+      }
+    }
+  ],
+  "relations": [
+    {
+      "from": "di-initial",
+      "to": "di-temporal",
+      "frame": "settled",
+      "minMaxDifference": 0.000001
+    },
+    {
+      "from": "di-spatial-initial",
+      "to": "di-spatial",
+      "frame": "settled",
+      "minMaxDifference": 0.000001
+    },
+    {
+      "from": "di-spatial-initial",
+      "to": "di-combined",
+      "frame": "settled",
+      "minMaxDifference": 0.000001
+    },
+    {
+      "from": "many-light-initial",
+      "to": "many-light-temporal",
+      "frame": "settled",
+      "minMaxDifference": 0.000001
+    },
+    {
+      "from": "many-light-initial",
+      "to": "many-light-spatial",
+      "frame": "settled",
+      "minMaxDifference": 0.000001
+    },
+    {
+      "from": "many-light-initial",
+      "to": "many-light-combined",
+      "frame": "settled",
+      "minMaxDifference": 0.000001
+    }
+  ]
+}

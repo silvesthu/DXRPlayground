@@ -1,0 +1,176 @@
+name: DXRPlayground CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shader-compile:
+    name: Compile RayQueryCS
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+
+      - name: Compile RayQueryCS with pinned DXC
+        shell: pwsh
+        run: ./.github/scripts/TestRayQueryShader.ps1
+
+  windows-build:
+    name: Build DXRPlayground
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Checkout source dependencies
+        shell: pwsh
+        run: git submodule update --init --recursive -- Source/Thirdparty
+
+      - name: Restore native packages and build
+        shell: pwsh
+        run: ./.github/scripts/BuildDXRPlayground.ps1
+
+  render-artifact-validation:
+    name: Validate committed render images and visual report
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Compare committed images and run one-pixel failure control
+        shell: pwsh
+        run: ./.github/scripts/TestRenderArtifactPipeline.ps1
+
+      - name: Redact runner paths from reports
+        if: always()
+        shell: pwsh
+        run: |
+          $reportsRoot = Join-Path $env:GITHUB_WORKSPACE '.validation\ci-render-artifact-tests'
+          if (Test-Path -LiteralPath $reportsRoot) {
+            Get-ChildItem -LiteralPath $reportsRoot -Recurse -File -Include report.json,report.html | ForEach-Object {
+              $content = [IO.File]::ReadAllText($_.FullName)
+              $content = [regex]::Replace($content, [regex]::Escape($env:GITHUB_WORKSPACE), '<checkout>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+              [IO.File]::WriteAllText($_.FullName, $content, [Text.UTF8Encoding]::new($false))
+            }
+          }
+
+      - name: Upload visual comparison reports
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: dxr-render-artifact-validation
+          path: |
+            .validation/ci-render-artifact-tests/**/*.json
+            .validation/ci-render-artifact-tests/**/*.html
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+  render-availability:
+    name: Check GPU regression prerequisites
+    runs-on: windows-2022
+    timeout-minutes: 10
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+      baseline_name: ${{ steps.check.outputs.baseline_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Check trusted event, runner label and designated baseline
+        id: check
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          DXR_GPU_RUNNER_LABEL: ${{ vars.DXR_GPU_RUNNER_LABEL }}
+        run: |
+          $trusted = (($env:EVENT_NAME -eq 'push' -and $env:REF_NAME -eq 'refs/heads/master') -or ($env:EVENT_NAME -eq 'workflow_dispatch' -and $env:REF_NAME -eq 'refs/heads/master'))
+          $safeLabel = $env:DXR_GPU_RUNNER_LABEL -match '^[A-Za-z0-9_.-]+$'
+          $baselineName = & ./.github/scripts/SelectRenderBaseline.ps1 -AllowMissing
+          $ready = $trusted -and $safeLabel -and -not [string]::IsNullOrWhiteSpace($baselineName)
+          if ($ready) {
+            "GPU regression configured: trusted master event, runner label, and committed baseline '$baselineName' found." | Add-Content $env:GITHUB_STEP_SUMMARY
+            'ready=true' | Add-Content $env:GITHUB_OUTPUT
+            "baseline_name=$baselineName" | Add-Content $env:GITHUB_OUTPUT
+          } else {
+            'GPU regression not run. It requires a master push or workflow dispatch, DXR_GPU_RUNNER_LABEL, and one complete baseline designated by Misc/RenderCases.json.' | Add-Content $env:GITHUB_STEP_SUMMARY
+            'ready=false' | Add-Content $env:GITHUB_OUTPUT
+            'baseline_name=' | Add-Content $env:GITHUB_OUTPUT
+          }
+
+  render-gpu:
+    name: DXR render regression
+    needs: [windows-build, render-availability]
+    if: needs.render-availability.outputs.ready == 'true'
+    timeout-minutes: 120
+    runs-on: [self-hosted, Windows, "${{ vars.DXR_GPU_RUNNER_LABEL }}"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Checkout source dependencies
+        shell: pwsh
+        run: git submodule update --init --recursive -- Source/Thirdparty
+
+      - name: Restore native packages and build
+        shell: pwsh
+        run: ./.github/scripts/BuildDXRPlayground.ps1
+
+      - name: Compare real GPU render with committed baseline
+        shell: pwsh
+        env:
+          DXR_GPU_BASELINE_NAME: ${{ needs.render-availability.outputs.baseline_name }}
+        run: |
+          $store = Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-render-regression'
+          $baseline = Join-Path $env:GITHUB_WORKSPACE (Join-Path 'Misc\RenderBaselines' $env:DXR_GPU_BASELINE_NAME)
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'build-ci\Debug\DXRPlayground.exe'
+          & .\Misc\RenderRegression.ps1 -Mode Compare -BaselineDir $baseline -Store $store -Executable $exe -WorkingDirectory $env:GITHUB_WORKSPACE -Case All -Width 64 -Height 64 -SettledFrames 8
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Redact machine paths from reports
+        if: always()
+        shell: pwsh
+        run: |
+          $reportsRoot = Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-render-regression'
+          if (Test-Path -LiteralPath $reportsRoot) {
+            Get-ChildItem -LiteralPath $reportsRoot -Recurse -File -Include report.json,report.html | ForEach-Object {
+              $content = [IO.File]::ReadAllText($_.FullName)
+              $content = [regex]::Replace($content, [regex]::Escape($env:GITHUB_WORKSPACE), '<checkout>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+              [IO.File]::WriteAllText($_.FullName, $content, [Text.UTF8Encoding]::new($false))
+            }
+          }
+
+      - name: Upload GPU visual reports
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: dxr-gpu-render-regression
+          path: |
+            .validation/ci-gpu-render-regression/**/*.json
+            .validation/ci-gpu-render-regression/**/*.html
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
