@@ -1,0 +1,63 @@
+<scene version="3.0.0">
+	<!-- Spatial support mismatch test: Light mode, initial 1, temporal 0, spatial 8, recursion depth 1. Correct result is nearly uniform; biased reuse produces dark vertical bands. -->
+	<default name="integrator" value="path" />
+	<default name="spp" value="256" />
+	<default name="resx" value="1920" />
+	<default name="resy" value="1080" />
+	<default name="max_depth" value="2" />
+	<integrator type="$integrator">
+		<integer name="max_depth" value="$max_depth" />
+	</integrator>
+	<sensor type="perspective">
+		<float name="fov" value="45" />
+		<transform name="to_world">
+			<matrix value="-1 0 0 0 0 1 0 0 0 0 -1 7 0 0 0 1" />
+		</transform>
+		<sampler type="independent">
+			<integer name="sample_count" value="$spp" />
+		</sampler>
+		<film type="hdrfilm">
+			<integer name="width" value="$resx" />
+			<integer name="height" value="$resy" />
+			<string name="file_format" value="openexr" />
+			<string name="pixel_format" value="rgb" />
+			<rfilter type="box" />
+		</film>
+	</sensor>
+
+	<bsdf type="twosided" id="ReceiverBSDF">
+		<bsdf type="diffuse">
+			<rgb name="reflectance" value="0.8, 0.8, 0.8" />
+		</bsdf>
+	</bsdf>
+	<bsdf type="twosided" id="LightBSDF">
+		<bsdf type="diffuse">
+			<rgb name="reflectance" value="0, 0, 0" />
+		</bsdf>
+	</bsdf>
+
+	<shape type="obj" id="ReceiverStripes">
+		<string name="filename" value="receiver_stripes.obj" />
+		<ref id="ReceiverBSDF" />
+	</shape>
+
+	<shape type="rectangle" id="RightLight">
+		<transform name="to_world">
+			<matrix value="-0.147087 0 -0.980581 5 0 0.75 0 0 0.735436 0 -0.196116 1 0 0 0 1" />
+		</transform>
+		<ref id="LightBSDF" />
+		<emitter type="area">
+			<rgb name="radiance" value="1, 1, 1" />
+		</emitter>
+	</shape>
+
+	<shape type="rectangle" id="LeftLight">
+		<transform name="to_world">
+			<matrix value="-0.147087 0 0.980581 -5 0 0.75 0 0 -0.735436 0 -0.196116 1 0 0 0 1" />
+		</transform>
+		<ref id="LightBSDF" />
+		<emitter type="area">
+			<rgb name="radiance" value="1, 1, 1" />
+		</emitter>
+	</shape>
+</scene>
