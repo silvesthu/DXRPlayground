@@ -1,0 +1,148 @@
+name: DXRPlayground CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shader-compile:
+    name: Compile RayQueryCS
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+
+      - name: Compile RayQueryCS with pinned DXC
+        shell: pwsh
+        run: ./.github/scripts/TestRayQueryShader.ps1
+
+  windows-build:
+    name: Build DXRPlayground
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Checkout source dependencies
+        shell: pwsh
+        run: git submodule update --init --recursive -- Source/Thirdparty
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          $d3d12Include = Join-Path $env:USERPROFILE '.nuget\packages\microsoft.direct3d.d3d12\1.619.2\build\native\include\d3dx12'
+          cmake -S . -B build-ci -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_CXX_FLAGS=/I`"$d3d12Include`""
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build-ci --config Release --parallel 2
+
+  render-availability:
+    name: Check render regression prerequisites
+    runs-on: windows-2022
+    timeout-minutes: 10
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Check trusted event, runner and committed baseline
+        id: check
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          DXR_GPU_RUNNER_LABEL: ${{ vars.DXR_GPU_RUNNER_LABEL }}
+          DXR_RENDER_BASELINE_NAME: ${{ vars.DXR_RENDER_BASELINE_NAME }}
+        run: |
+          $trusted = (($env:EVENT_NAME -eq 'push' -and $env:REF_NAME -eq 'refs/heads/master') -or ($env:EVENT_NAME -eq 'workflow_dispatch' -and $env:REF_NAME -eq 'refs/heads/master'))
+          $baselineName = $env:DXR_RENDER_BASELINE_NAME
+          $safeName = $baselineName -match '^[A-Za-z0-9][A-Za-z0-9_.-]*$' -and $baselineName -notin @('.', '..')
+          $baseline = Join-Path $env:GITHUB_WORKSPACE "Misc\RenderBaselines\$baselineName"
+          $ready = $trusted -and -not [string]::IsNullOrWhiteSpace($env:DXR_GPU_RUNNER_LABEL) -and $safeName -and (Test-Path 'Misc\RenderRegression.ps1' -PathType Leaf) -and (Test-Path 'Misc\RenderRegressionVisual.ps1' -PathType Leaf) -and (Test-Path 'Misc\RenderCases.json' -PathType Leaf) -and (Test-Path $baseline -PathType Container)
+          if ($ready) {
+            'Render regression is configured: trusted master event, labeled GPU runner, harness, cases, and committed baseline found.' | Add-Content $env:GITHUB_STEP_SUMMARY
+            'ready=true' | Add-Content $env:GITHUB_OUTPUT
+          } else {
+            'Render regression: not run. It requires a master push or master workflow dispatch, repository variables DXR_GPU_RUNNER_LABEL and DXR_RENDER_BASELINE_NAME, and committed harness, cases, and Misc/RenderBaselines/<name>.' | Add-Content $env:GITHUB_STEP_SUMMARY
+            'ready=false' | Add-Content $env:GITHUB_OUTPUT
+          }
+
+  render-gpu:
+    name: DXR render regression
+    needs: [windows-build, render-availability]
+    if: needs.render-availability.outputs.ready == 'true'
+    timeout-minutes: 120
+    runs-on: [self-hosted, Windows, "${{ vars.DXR_GPU_RUNNER_LABEL }}"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Checkout source dependencies
+        shell: pwsh
+        run: git submodule update --init --recursive -- Source/Thirdparty
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          $d3d12Include = Join-Path $env:USERPROFILE '.nuget\packages\microsoft.direct3d.d3d12\1.619.2\build\native\include\d3dx12'
+          cmake -S . -B build-ci -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_CXX_FLAGS=/I`"$d3d12Include`""
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build-ci --config Release --parallel 2
+
+      - name: Compare GPU render with committed baseline
+        shell: pwsh
+        env:
+          DXR_RENDER_BASELINE_NAME: ${{ vars.DXR_RENDER_BASELINE_NAME }}
+        run: |
+          $store = Join-Path $env:RUNNER_TEMP 'dxr-render-regression'
+          $baseline = Join-Path $env:GITHUB_WORKSPACE "Misc\RenderBaselines\$env:DXR_RENDER_BASELINE_NAME"
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'build-ci\Release\DXRPlayground.exe'
+          & .\Misc\RenderRegression.ps1 -Mode Compare -BaselineDir $baseline -Store $store -Executable $exe -WorkingDirectory $env:GITHUB_WORKSPACE -Case All -Width 64 -Height 64 -SettledFrames 8
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Redact machine paths in reports
+        if: always()
+        shell: pwsh
+        run: |
+          $store = Join-Path $env:RUNNER_TEMP 'dxr-render-regression'
+          if (Test-Path $store) {
+            Get-ChildItem $store -Recurse -File -Include report.json, report.html | ForEach-Object {
+              $content = [IO.File]::ReadAllText($_.FullName)
+              $content = $content.Replace($env:GITHUB_WORKSPACE, '<checkout>').Replace($store, '<run-output>')
+              [IO.File]::WriteAllText($_.FullName, $content, [Text.UTF8Encoding]::new($false))
+            }
+          }
+
+      - name: Upload render report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: dxr-render-regression-report
+          path: |
+            ${{ runner.temp }}/dxr-render-regression/runs/**/report.json
+            ${{ runner.temp }}/dxr-render-regression/runs/**/report.html
+          if-no-files-found: warn
+          retention-days: 14
