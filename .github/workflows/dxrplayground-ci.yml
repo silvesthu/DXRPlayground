@@ -105,7 +105,7 @@ jobs:
         run: |
           $store = Join-Path $env:RUNNER_TEMP 'dxr-render-regression'
           $baseline = Join-Path $env:GITHUB_WORKSPACE "Misc\RenderBaselines\$env:DXR_RENDER_BASELINE_NAME"
-          $exe = Join-Path $env:GITHUB_WORKSPACE 'build-ci\Release\DXRPlayground.exe'
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'build-ci\Debug\DXRPlayground.exe'
           & .\Misc\RenderRegression.ps1 -Mode Compare -BaselineDir $baseline -Store $store -Executable $exe -WorkingDirectory $env:GITHUB_WORKSPACE -Case All -Width 64 -Height 64 -SettledFrames 8
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

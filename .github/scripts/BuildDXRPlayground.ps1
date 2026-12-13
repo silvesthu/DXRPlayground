@@ -26,9 +26,8 @@ foreach ($header in @((Join-Path $d3d12Headers 'd3d12.h'), (Join-Path $d3d12Incl
     }
 }
 
-# Use the package's matching D3D12 headers and avoid MSVC warnings promoted by /WX.
 $env:CL = "/EHsc /I`"$d3d12Headers`" /I`"$d3d12Include`""
 & cmake -S . -B build-ci -G 'Visual Studio 17 2022' -A x64
 if ($LASTEXITCODE -ne 0) { throw "CMake configure failed: $LASTEXITCODE" }
-& cmake --build build-ci --config Release --parallel 4
+& cmake --build build-ci --config Debug --parallel 4
 if ($LASTEXITCODE -ne 0) { throw "CMake build failed: $LASTEXITCODE" }
