@@ -357,7 +357,7 @@ void TraceRay(inout PixelContext ioPixelContext)
 
 						Reservoir reservoir					= initial_reservoir;
 						LightContext light_context			= initial_light_context;
-						if (ioPixelContext.mReservoirUse && mConstants.mReSTIR.mEnabled)
+						if (ioPixelContext.mReservoirUse && mConstants.mReSTIR.mEnabled && path_context.mRecursionDepth == 0)
 						{
 							USING_RESOURCE(RWTexture2D<uint4>, ScreenReservoirSpatialUAV);
 
