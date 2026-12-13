@@ -822,7 +822,33 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 
 	static auto load_transform = [](tinyxml2::XMLElement* inTransform)
 		{
-			auto load_vector = [](tinyxml2::XMLElement* inElement, float inDefault)
+			auto parse_vector = [](const char* inValue, float inDefault, bool inAllowScalar)
+				{
+					glm::vec3 value(inDefault);
+					if (inValue == nullptr)
+						return value;
+
+					glm::vec3 parsed(inDefault);
+					int received = std::sscanf(inValue, "%f,%f,%f", &parsed.x, &parsed.y, &parsed.z);
+					if (received != 3)
+					{
+						glm::vec3 whitespace_parsed(inDefault);
+						int whitespace_received = std::sscanf(inValue, "%f %f %f", &whitespace_parsed.x, &whitespace_parsed.y, &whitespace_parsed.z);
+						if (whitespace_received > received)
+						{
+							received = whitespace_received;
+							parsed = whitespace_parsed;
+						}
+					}
+
+					if (received == 1 && inAllowScalar)
+						return glm::vec3(parsed.x);
+
+					gAssert(received == 3);
+					return received == 3 ? parsed : value;
+				};
+
+			auto load_vector = [&parse_vector](tinyxml2::XMLElement* inElement, float inDefault)
 				{
 					glm::vec3 value(inDefault);
 					if (const char* value_attribute = inElement->Attribute("value"))
@@ -831,27 +857,7 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 						gAssert(inElement->Attribute("y") == nullptr);
 						gAssert(inElement->Attribute("z") == nullptr);
 
-						glm::vec3 parsed(inDefault);
-						int received = std::sscanf(value_attribute, "%f,%f,%f", &parsed.x, &parsed.y, &parsed.z);
-						if (received != 3)
-						{
-							glm::vec3 whitespace_parsed(inDefault);
-							int whitespace_received = std::sscanf(value_attribute, "%f %f %f", &whitespace_parsed.x, &whitespace_parsed.y, &whitespace_parsed.z);
-							if (whitespace_received > received)
-							{
-								received = whitespace_received;
-								parsed = whitespace_parsed;
-							}
-						}
-
-						if (received == 1)
-							return glm::vec3(parsed.x);
-
-						gAssert(received == 3);
-						if (received == 3)
-							return parsed;
-
-						return value;
+						return parse_vector(value_attribute, inDefault, true);
 					}
 
 					gFromString(inElement->Attribute("x"), value.x);
@@ -885,6 +891,41 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 					gAssert(glm::dot(axis, axis) > 0.0f);
 					if (glm::dot(axis, axis) > 0.0f)
 						matrix = glm::rotate(glm::mat4x4(1.0f), glm::radians(angle), axis) * matrix;
+				}
+				else if (operation_name == "lookat")
+				{
+					const char* origin_attribute = operation->Attribute("origin");
+					const char* target_attribute = operation->Attribute("target");
+					gAssert(origin_attribute != nullptr);
+					gAssert(target_attribute != nullptr);
+					if (origin_attribute == nullptr || target_attribute == nullptr)
+						continue;
+
+					glm::vec3 origin = parse_vector(origin_attribute, 0.0f, false);
+					glm::vec3 target = parse_vector(target_attribute, 0.0f, false);
+					glm::vec3 direction = target - origin;
+					gAssert(glm::dot(direction, direction) > 0.0f);
+					if (glm::dot(direction, direction) == 0.0f)
+						continue;
+					direction = glm::normalize(direction);
+
+					glm::vec3 up = parse_vector(operation->Attribute("up"), 0.0f, false);
+					if (glm::dot(up, up) == 0.0f)
+					{
+						float sign = direction.z >= 0.0f ? 1.0f : -1.0f;
+						float a = -1.0f / (sign + direction.z);
+						float b = direction.x * direction.y * a;
+						up = glm::vec3(1.0f + sign * direction.x * direction.x * a, sign * b, -sign * direction.x);
+					}
+
+					glm::vec3 left = glm::cross(up, direction);
+					gAssert(glm::dot(left, left) > 0.0f);
+					if (glm::dot(left, left) == 0.0f)
+						continue;
+					left = glm::normalize(left);
+					glm::vec3 corrected_up = glm::cross(direction, left);
+					glm::mat4x4 operation_matrix(glm::vec4(left, 0.0f), glm::vec4(corrected_up, 0.0f), glm::vec4(direction, 0.0f), glm::vec4(origin, 1.0f));
+					matrix = operation_matrix * matrix;
 				}
 				else
 					gAssert(false);
@@ -1416,12 +1457,24 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 			else
 				gFromString(get_child_value(medium, "sigma_t").data(), instance_data.mMediumSigmaT);
 
+			instance_data.mMediumPhase = 0.0f; // Mitsuba defaults to isotropic when no phase is specified
 			tinyxml2::XMLElement* phase = medium->FirstChildElement("phase");
 			if (phase != nullptr)
 			{
-				gAssert(false); // Not supported yet
+				std::string_view phase_type = null_to_empty(phase->Attribute("type"));
+				if (phase_type == "hg")
+				{
+					instance_data.mMediumPhase = 0.8f;
+					if (tinyxml2::XMLElement* g = get_first_child_element_by_name_attribute(phase, "g"))
+					{
+						gAssert(std::string_view(g->Name()) == "float");
+						gFromString(g->Attribute("value"), instance_data.mMediumPhase);
+					}
 
-				gFromString(get_child_value(medium, "g").data(), instance_data.mMediumPhase);
+					gAssert(instance_data.mMediumPhase > -1.0f && instance_data.mMediumPhase < 1.0f);
+				}
+				else
+					gAssert(phase_type == "isotropic");
 			}
 
 			if (const char* medium_id_raw = medium->Attribute("id"))
