@@ -38,16 +38,9 @@ jobs:
         shell: pwsh
         run: git submodule update --init --recursive -- Source/Thirdparty
 
-      - name: Configure
+      - name: Restore D3D12 headers and build
         shell: pwsh
-        run: |
-          $d3d12Include = Join-Path $env:USERPROFILE '.nuget\packages\microsoft.direct3d.d3d12\1.619.2\build\native\include\d3dx12'
-          cmake -S . -B build-ci -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_CXX_FLAGS=/I`"$d3d12Include`""
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Build
-        shell: pwsh
-        run: cmake --build build-ci --config Release --parallel 2
+        run: ./.github/scripts/BuildDXRPlayground.ps1
 
   render-availability:
     name: Check render regression prerequisites
@@ -101,16 +94,9 @@ jobs:
         shell: pwsh
         run: git submodule update --init --recursive -- Source/Thirdparty
 
-      - name: Configure
+      - name: Restore D3D12 headers and build
         shell: pwsh
-        run: |
-          $d3d12Include = Join-Path $env:USERPROFILE '.nuget\packages\microsoft.direct3d.d3d12\1.619.2\build\native\include\d3dx12'
-          cmake -S . -B build-ci -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_CXX_FLAGS=/I`"$d3d12Include`""
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Build
-        shell: pwsh
-        run: cmake --build build-ci --config Release --parallel 2
+        run: ./.github/scripts/BuildDXRPlayground.ps1
 
       - name: Compare GPU render with committed baseline
         shell: pwsh
