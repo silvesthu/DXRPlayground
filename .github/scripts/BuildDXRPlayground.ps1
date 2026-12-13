@@ -18,15 +18,17 @@ $packageRoot = if ([string]::IsNullOrWhiteSpace($env:NUGET_PACKAGES)) {
 } else {
     $env:NUGET_PACKAGES
 }
-$d3d12Include = Join-Path $packageRoot 'microsoft.direct3d.d3d12\1.619.2\build\native\include\d3dx12'
-$header = Join-Path $d3d12Include 'd3dx12.h'
-if (-not (Test-Path -LiteralPath $header -PathType Leaf)) {
-    throw "D3D12 package restored but header is missing: $header"
+$d3d12Headers = Join-Path $packageRoot 'microsoft.direct3d.d3d12\1.619.2\build\native\include'
+$d3d12Include = Join-Path $d3d12Headers 'd3dx12'
+foreach ($header in @((Join-Path $d3d12Headers 'd3d12.h'), (Join-Path $d3d12Include 'd3dx12.h'))) {
+    if (-not (Test-Path -LiteralPath $header -PathType Leaf)) {
+        throw "D3D12 package header is missing: $header"
+    }
 }
 
-# /EHsc prevents MSVC warnings promoted to errors by the project's /WX flag.
-$env:CL = "/EHsc /I`"$d3d12Include`""
+# Use the package's matching D3D12 headers and avoid MSVC warnings promoted by /WX.
+$env:CL = "/EHsc /I`"$d3d12Headers`" /I`"$d3d12Include`""
 & cmake -S . -B build-ci -G 'Visual Studio 17 2022' -A x64
 if ($LASTEXITCODE -ne 0) { throw "CMake configure failed: $LASTEXITCODE" }
-& cmake --build build-ci --config Release --parallel 2
+& cmake --build build-ci --config Release --parallel 4
 if ($LASTEXITCODE -ne 0) { throw "CMake build failed: $LASTEXITCODE" }
