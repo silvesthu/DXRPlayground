@@ -40,6 +40,8 @@ void TraceShadowRay(inout T ioQuery, inout RayDesc ioRay)
 	ioQuery.Proceed();
 }
 
+#include "DirectLightingReference.h"
+
 void TraceRay(inout PixelContext ioPixelContext)
 {
 	USING_RESOURCE(RWTexture2D<float4>, ScreenColorUAV);
@@ -229,7 +231,16 @@ void TraceRay(inout PixelContext ioPixelContext)
 				{
 					// Sample light (NEE) / [Mitsuba] Emitter sampling, before mThroughput updated
 					bool sample_light = GetSampleMode() == SampleMode::Light || GetSampleMode() == SampleMode::MIS;
-					if (mConstants.mLightCount > 0 &&											// No light -> no light sample
+					bool direct_reference = mConstants.mReSTIR.mDirectReferenceSampleCount > 0;
+					if (direct_reference)
+					{
+						if (ioPixelContext.mReservoirUse && path_context.mRecursionDepth == 0 && path_context.mRecursionDepth < mConstants.mRecursionDepthCountMax && path_context.mMediumInstanceID == InvalidInstanceID && !hit_context.DiracDeltaDistribution())
+						{
+							float3 direct_emission = EstimateDirectLightingReference(hit_context, path_context, path_context.mRandomState, mConstants.mReSTIR.mDirectReferenceSampleCount);
+							path_context.mEmission += path_context.mThroughput * direct_emission;
+						}
+					}
+					else if (mConstants.mLightCount > 0 &&											// No light -> no light sample
 						!hit_context.DiracDeltaDistribution() &&								// Current hit is DiracDeltaDistribution -> no light sample
 						sample_light &&															// BSDF mode -> no light sample
 						path_context.mRecursionDepth < mConstants.mRecursionDepthCountMax &&	// Skip NEE for exceeding limit of recursion depth

@@ -196,6 +196,19 @@ function Read-Case([string]$root, $spec, [bool]$fresh, [datetime]$started) {
     }
     return [pscustomobject]@{ manifest=$m; first=$images.first; settled=$images.settled }
 }
+function Seed-Policy-Key($c) {
+    $old = 'PixelContext::RandomSeed=(x*1973+y*9277+frameIndex*26699)|1; fresh process starts frameIndex at 0'
+    $new = 'base=(x*1973+y*9277+frameIndex*26699)|1; nonzero seedIndex XORs seedIndex*0x9e3779b9; seedIndex=0 preserves base; fresh process starts frameIndex at 0'
+    $seedIndex = if ($null -eq $c.seedIndex) { 0 } else { [int]$c.seedIndex }
+    $reference = ($c.directReference -eq $true)
+    $samples = if ($null -eq $c.diReferenceSamples) { 0 } else { [int]$c.diReferenceSamples }
+    Require (($c.seedPolicy -ceq $old) -or ($c.seedPolicy -ceq $new)) 'Unknown seed policy'
+    if ($c.seedPolicy -ceq $old) {
+        Require ($seedIndex -eq 0 -and -not $reference -and $samples -eq 0) 'Legacy seed policy requires seed zero and no direct reference'
+    }
+    if ($seedIndex -eq 0 -and -not $reference -and $samples -eq 0) { return $old }
+    return $new
+}
 function Config-Key($m, $spec) {
     $c = $m.effectiveConfig; $o = $m.output
     $key = [ordered]@{
@@ -204,7 +217,9 @@ function Config-Key($m, $spec) {
         restirEnabled=$c.restirEnabled; initialSamples=$c.initialSamples
         temporalSamples=$c.temporalSamples; spatialSamples=$c.spatialSamples
         sampleMode=$c.sampleMode; accumulationMode=$c.accumulationMode
-        recursionDepthMax=$c.recursionDepthMax; lightCount=$m.scene.lightCount; instanceCount=$m.scene.instanceCount; seedPolicy=$c.seedPolicy
+        recursionDepthMax=$c.recursionDepthMax; lightCount=$m.scene.lightCount; instanceCount=$m.scene.instanceCount; seedPolicy=(Seed-Policy-Key $c)
+        seedIndex=if ($null -eq $c.seedIndex) { 0 } else { [int]$c.seedIndex }
+        directReference=($c.directReference -eq $true); diReferenceSamples=if ($null -eq $c.diReferenceSamples) { 0 } else { [int]$c.diReferenceSamples }
         format=$o.format; channels=$o.channels; endianness=$o.endianness
         rowOrder=$o.rowOrder; colorStage=$o.colorStage; linear=$o.linear; preExposure=$o.preExposure
         firstIndex=$m.captures.first.frameIndex; firstAccumulated=$m.captures.first.accumulatedFrames

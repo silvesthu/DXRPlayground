@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "name": "spatial-support",
+      "scene": "ReSTIRBiasSpatialSupport",
+      "source": "Asset/Test/restir-bias-spatial-support/scene_v3.xml",
+      "width": 64,
+      "height": 64,
+      "settledFrames": 8,
+      "referenceSamples": 9,
+      "seeds": [0, 1, 2, 3, 4, 5, 6, 7],
+      "tCritical": 2.365,
+      "regions": [
+        {
+          "name": "center",
+          "x": 16,
+          "y": 16,
+          "width": 32,
+          "height": 32,
+          "relativeTolerance": 0.03,
+          "absoluteTolerance": 0.5,
+          "relativeSignalFloor": 5.0,
+          "gate": true
+        },
+        {
+          "name": "wide",
+          "x": 4,
+          "y": 12,
+          "width": 56,
+          "height": 40,
+          "relativeTolerance": 0.03,
+          "absoluteTolerance": 0.5,
+          "relativeSignalFloor": 5.0,
+          "gate": false
+        }
+      ],
+      "contrast": {
+        "edge": "wide",
+        "control": "center",
+        "relativeTolerance": 0.03,
+        "absoluteTolerance": 3.0,
+        "relativeSignalFloor": 5.0,
+        "gate": false
+      },
+      "stages": [
+        {"name": "initial", "initial": 1, "temporal": 0, "spatial": 0},
+        {"name": "temporal", "initial": 1, "temporal": 1, "spatial": 0},
+        {"name": "spatial", "initial": 1, "temporal": 0, "spatial": 8},
+        {"name": "combined", "initial": 1, "temporal": 1, "spatial": 8}
+      ]
+    }
+  ]
+}

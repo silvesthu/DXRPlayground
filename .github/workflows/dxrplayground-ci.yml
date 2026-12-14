@@ -57,6 +57,10 @@ jobs:
         shell: pwsh
         run: ./.github/scripts/TestRenderArtifactPipeline.ps1
 
+      - name: Exercise DI analyzer pass and failure controls
+        shell: pwsh
+        run: ./.github/scripts/TestDICorrectnessReport.ps1 -OutputRoot .validation\ci-render-artifact-tests\di-correctness-self-check
+
       - name: Redact runner paths from reports
         if: always()
         shell: pwsh
@@ -139,38 +143,43 @@ jobs:
         shell: pwsh
         run: ./.github/scripts/BuildDXRPlayground.ps1
 
-      - name: Compare real GPU render with committed baseline
+      - name: Run visual replay and independent DI accuracy gate
         shell: pwsh
-        env:
-          DXR_GPU_BASELINE_NAME: ${{ needs.render-availability.outputs.baseline_name }}
         run: |
-          $store = Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-render-regression'
-          $baseline = Join-Path $env:GITHUB_WORKSPACE (Join-Path 'Misc\RenderBaselines' $env:DXR_GPU_BASELINE_NAME)
+          $regressionStore = Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-render-regression'
+          $correctnessStore = Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-di-correctness'
           $exe = Join-Path $env:GITHUB_WORKSPACE 'build-ci\Debug\DXRPlayground.exe'
-          & .\Misc\RenderRegression.ps1 -Mode Compare -BaselineDir $baseline -Store $store -Executable $exe -WorkingDirectory $env:GITHUB_WORKSPACE -Case All -Width 64 -Height 64 -SettledFrames 8
+          & .\Misc\CheckRenderHealth.ps1 -Executable $exe -RegressionStore $regressionStore -CorrectnessStore $correctnessStore
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Redact machine paths from reports
         if: always()
         shell: pwsh
         run: |
-          $reportsRoot = Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-render-regression'
-          if (Test-Path -LiteralPath $reportsRoot) {
-            Get-ChildItem -LiteralPath $reportsRoot -Recurse -File -Include report.json,report.html | ForEach-Object {
-              $content = [IO.File]::ReadAllText($_.FullName)
-              $content = [regex]::Replace($content, [regex]::Escape($env:GITHUB_WORKSPACE), '<checkout>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
-              [IO.File]::WriteAllText($_.FullName, $content, [Text.UTF8Encoding]::new($false))
+          $reportRoots = @(
+            (Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-render-regression'),
+            (Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-di-correctness')
+          )
+          foreach ($reportsRoot in $reportRoots) {
+            if (Test-Path -LiteralPath $reportsRoot) {
+              Get-ChildItem -LiteralPath $reportsRoot -Recurse -File -Include report.json,report.html | ForEach-Object {
+                $content = [IO.File]::ReadAllText($_.FullName)
+                $content = [regex]::Replace($content, [regex]::Escape($env:GITHUB_WORKSPACE), '<checkout>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+                [IO.File]::WriteAllText($_.FullName, $content, [Text.UTF8Encoding]::new($false))
+              }
             }
           }
 
-      - name: Upload GPU visual reports
+      - name: Upload GPU render and DI correctness reports
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: dxr-gpu-render-regression
+          name: dxr-gpu-render-and-di-correctness
           path: |
             .validation/ci-gpu-render-regression/**/*.json
             .validation/ci-gpu-render-regression/**/*.html
+            .validation/ci-gpu-di-correctness/**/*.json
+            .validation/ci-gpu-di-correctness/**/*.html
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14

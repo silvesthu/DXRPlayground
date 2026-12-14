@@ -31,7 +31,11 @@ struct PixelContext
 	{
 		// From https://www.shadertoy.com/view/tsBBWW
 		// [TODO] Need proper noise
-		return uint(uint(mPixelIndex.x) * uint(1973) + uint(mPixelIndex.y) * uint(9277) + uint(mConstants.mCurrentFrameIndex) * uint(26699)) | uint(1);
+		uint seed = uint(uint(mPixelIndex.x) * uint(1973) + uint(mPixelIndex.y) * uint(9277) + uint(mConstants.mCurrentFrameIndex) * uint(26699)) | uint(1);
+		uint seed_index = mConstants.mReSTIR.mValidationSeedIndex;
+		if (seed_index != 0)
+			seed ^= seed_index * uint(0x9e3779b9);
+		return seed | uint(1);
 	}
 };
 

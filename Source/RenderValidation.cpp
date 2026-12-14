@@ -109,10 +109,10 @@ void RenderValidation::WriteFailure(std::string_view inMessage)
 bool RenderValidation::ParseCommandLine(int inArgCount, wchar_t** inArgv, std::string& outError)
 {
     bool validation_mode = false;
-    const std::array<std::wstring_view, 11> validation_options =
+    const std::array<std::wstring_view, 13> validation_options =
     {
         L"--output", L"--scene", L"--width", L"--height", L"--initial",
-        L"--temporal", L"--spatial", L"--settled-frames", L"--restir-enabled", L"--sample-mode", L"-restir-di-validation"
+        L"--temporal", L"--spatial", L"--settled-frames", L"--restir-enabled", L"--sample-mode", L"-restir-di-validation", L"--seed-index", L"--di-reference-samples"
     };
     for (int index = 1; index < inArgCount; index++)
         validation_mode |= std::wstring_view(inArgv[index]) == L"--validate";
@@ -240,6 +240,14 @@ bool RenderValidation::ParseCommandLine(int inArgCount, wchar_t** inArgv, std::s
                 return false;
             }
         }
+        else if (option == L"--seed-index")
+        {
+            if (!sParseUint(value, 0, 2147483647, mOptions.mSeedIndex)) { outError = "Seed index must be in [0, 2147483647]"; mExitCode = 2; return false; }
+        }
+        else if (option == L"--di-reference-samples")
+        {
+            if (!sParseUint(value, 0, 64, mOptions.mDIReferenceSampleCount)) { outError = "DI reference sample count must be in [0, 64]"; mExitCode = 2; return false; }
+        }
         else
         {
             outError = "Unknown validation option: " + sNarrowAscii(option);
@@ -255,6 +263,12 @@ bool RenderValidation::ParseCommandLine(int inArgCount, wchar_t** inArgv, std::s
         return false;
     }
 
+    if (mOptions.mDIReferenceSampleCount > 0 && (mOptions.mReSTIREnabled || mOptions.mTemporalSampleCount != 0 || mOptions.mSpatialSampleCount != 0 || mOptions.mSampleMode != SampleMode::Light))
+    {
+        outError = "DI reference requires Light mode, ReSTIR disabled, and temporal/spatial reuse disabled";
+        mExitCode = 2;
+        return false;
+    }
     std::error_code error_code;
     mOptions.mOutputDirectory = std::filesystem::absolute(mOptions.mOutputDirectory, error_code).lexically_normal();
     if (error_code)
@@ -410,7 +424,10 @@ bool RenderValidation::WriteManifest(std::string& outError)
         << "    \"sampleMode\": \"" << sample_mode << "\",\n"
         << "    \"accumulationMode\": \"Average\",\n"
         << "    \"recursionDepthMax\": " << mRecursionDepthMax << ",\n"
-        << "    \"seedPolicy\": \"PixelContext::RandomSeed=(x*1973+y*9277+frameIndex*26699)|1; fresh process starts frameIndex at 0\"\n"
+        << "    \"seedIndex\": " << mOptions.mSeedIndex << ",\n"
+        << "    \"directReference\": " << (mOptions.mDIReferenceSampleCount > 0 ? "true" : "false") << ",\n"
+        << "    \"diReferenceSamples\": " << mOptions.mDIReferenceSampleCount << ",\n"
+        << "    \"seedPolicy\": \"base=(x*1973+y*9277+frameIndex*26699)|1; nonzero seedIndex XORs seedIndex*0x9e3779b9; seedIndex=0 preserves base; fresh process starts frameIndex at 0\"\n"
         << "  },\n"
         << "  \"output\": {\n"
         << "    \"format\": \"rgba32f\",\n"

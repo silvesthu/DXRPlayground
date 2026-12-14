@@ -10,6 +10,8 @@ struct RenderValidationOptions
     std::string mScenePreset;
     uint2 mScreenSize = { 0, 0 };
     uint mInitialSampleCount = 1;
+    uint mSeedIndex = 0;
+    uint mDIReferenceSampleCount = 0;
     uint mTemporalSampleCount = 0;
     uint mSpatialSampleCount = 0;
     uint mSettledFrameCount = 0;

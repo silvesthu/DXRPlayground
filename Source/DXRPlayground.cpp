@@ -441,15 +441,17 @@ int sStartup(WNDCLASSEX& wc, HWND& hwnd)
 		const auto& options = gRenderValidation.Options();
 		const auto& scene_content = gScene.GetSceneContent();
 		bool dummy_fallback = scene_content.mInstanceInfos.size() == 1 && scene_content.mInstanceInfos.front().mName == "DummyInstance";
-		if (!ScenePreset::sCurrent().mPath.empty() && (scene_content.mInstanceDatas.empty() || dummy_fallback))
+		if ((!ScenePreset::sCurrent().mPath.empty() && (scene_content.mInstanceDatas.empty() || dummy_fallback)) || (options.mDIReferenceSampleCount > 0 && (scene_content.mLights.empty() || gConstants.mRecursionDepthCountMax != 1)))
 		{
-			gTrace("Validation scene load did not produce usable geometry\n");
-			gRenderValidation.Fail(5, "Validation scene did not load real geometry for a source-backed preset");
+			gTrace("Validation scene failed geometry or DI reference prerequisites\n");
+			gRenderValidation.Fail(5, "Validation scene failed geometry or direct-reference prerequisites");
 			gHeadlessDone = true;
 		}
 		else
 		{
 			gConstants.mReSTIR.mEnabled = options.mReSTIREnabled;
+			gConstants.mReSTIR.mValidationSeedIndex = options.mSeedIndex;
+			gConstants.mReSTIR.mDirectReferenceSampleCount = options.mDIReferenceSampleCount;
 			gConstants.mReSTIR.mInitialSampleCount = options.mInitialSampleCount;
 			gConstants.mReSTIR.mSampleCountTemporal = options.mTemporalSampleCount;
 			gConstants.mReSTIR.mSampleCountSpatial = options.mSpatialSampleCount;

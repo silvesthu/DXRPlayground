@@ -796,7 +796,9 @@ struct ReSTIRConstants
 	uint						mInitialSampleCount				CONSTANT_DEFAULT(1);
 	uint						mSampleCountTemporal			CONSTANT_DEFAULT(1);
 	uint						mSampleCountSpatial				CONSTANT_DEFAULT(1);
-	float						GENERATE_PAD_NAME				CONSTANT_DEFAULT(0);
+
+	uint						mValidationSeedIndex				CONSTANT_DEFAULT(0);
+	uint						mDirectReferenceSampleCount	CONSTANT_DEFAULT(0);
 };
 
 struct RootConstants
