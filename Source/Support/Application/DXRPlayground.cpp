@@ -3,6 +3,7 @@
 #include "Renderer/Renderer.h"
 #include "Renderer/DefaultRendering.h"
 #include "Scene/Scene.h"
+#include "Support/File/Capture.h"
 #include "Support/GUI/GUI.h"
 #include "Validation/RenderValidation.h"
 #include <shellapi.h>
@@ -15,8 +16,6 @@
 #pragma warning(disable: 4068)
 #include "Thirdparty/filewatch/FileWatch.hpp"
 #pragma warning(pop)
-
-#include "wincodec.h" // GUID_ContainerFormatPng
 
 extern "C" { __declspec(dllexport) extern const UINT			D3D12SDKVersion = 619; }
 extern "C" { __declspec(dllexport) extern const char8_t*		D3D12SDKPath = u8".\\D3D12\\"; }
@@ -455,35 +454,13 @@ void sRender()
 			gHeadlessDone = true;
 	}
 
-	// Dump Texture
-	{
-		if (gCPUContext.mDumpTextureRef != nullptr && gCPUContext.mDumpTextureRef->mResource != nullptr)
-		{
-			CPUTimingScope timing_scope;
-			timing_scope.mTraceName = "DumpTexture";
-
-			DirectX::ScratchImage image;
-			DirectX::CaptureTexture(gCommandQueue, gCPUContext.mDumpTextureRef->mResource.Get(), false, image, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON);
-
-			std::filesystem::path path = gEnsureDumpDirectoryExists();
-			path += gCPUContext.mDumpTextureRef->mName;
-			path += ".dds";
-			DirectX::SaveToDDSFile(image.GetImages(), image.GetImageCount(), image.GetMetadata(), DirectX::DDS_FLAGS_NONE, path.c_str());
-
-			gCPUContext.mDumpTextureRef = nullptr;
-		}
-	}
+	gCaptureRequestedTexture();
 
 	// Dump Texture for Sequence
 	// [NOTE] Don't use global state here, those are updated by UI above. Otherwise readback is not done for current frame due to execution order
 	if (sequence_recording || sequence_dump_png)
 	{
-		DirectX::ScratchImage image;
-		DirectX::CaptureTexture(gCommandQueue, gRenderer.mRuntime.mScreenReadbackTexture.mResource.Get(), false, image, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON);
-
-		wchar_t filename[256];
-		swprintf_s(filename, L"%03u.png", gRenderer.mSequenceFrameRecording);
-		DirectX::SaveToWICFile(image.GetImages(), image.GetImageCount(), DirectX::WIC_FLAGS_NONE, GUID_ContainerFormatPng, filename);
+		gCaptureSequenceFrame();
 
 		if (sequence_recording)
 		{

@@ -1,7 +1,7 @@
 #include "Atmosphere.h"
 #include "Core/Color.h"
 #include "Renderer/Renderer.h"
-#include "Support/GUI/ImGui/imgui_impl_helper.h"
+#include "Support/GUI/GUI.h"
 
 void Atmosphere::Render(ID3D12GraphicsCommandList4* inCommandList)
 {

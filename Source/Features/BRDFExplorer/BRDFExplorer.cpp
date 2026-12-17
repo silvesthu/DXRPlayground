@@ -1,5 +1,6 @@
 #include "BRDFExplorer.h"
 #include "Renderer/Renderer.h"
+#include "Support/GUI/GUI.h"
 
 void BRDFExplorer::Render(ID3D12GraphicsCommandList4* command_list)
 {

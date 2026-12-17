@@ -284,7 +284,7 @@ public:
 	int GetLightCount() const									{ return static_cast<int>(mSceneContent.mLights.size()); }
 	const Light& GetLight(int inIndex) const					{ return mSceneContent.mLights[inIndex]; }
 
-	void ImGuiShowTextures()									{ ImGui::Textures(mTextures, "Scene", ImGuiTreeNodeFlags_None); }
+	void ImGuiShowTextures();
 
 private:
 	bool LoadDummy(SceneContent& ioContext);
@@ -348,3 +348,5 @@ private:
 	uint									mNextViewDescriptorIndex = 0;
 };
 extern Scene gScene;
+
+void gLoadCamera();

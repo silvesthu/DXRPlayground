@@ -6,7 +6,6 @@
 #include <dxgi1_4.h>		// For DXGI
 #include <dxcapi.h>			// For IDxcCompiler
 #include <d3dx12.h>			// For DirectXTex
-#include <shellapi.h>		// For ShellExecuteA
 #include <dxgidebug.h>		// For IDXGIDebug1
 #include <d3d12shader.h>	// For shader reflection
 #include <wrl.h>			// For ComPtr. See https://github.com/Microsoft/DirectXTK/wiki/ComPtr
@@ -929,44 +928,6 @@ static bool gIsFormatInteger(DXGI_FORMAT format)
 		return false;
 	}
 }
-
-namespace ImGui
-{
-	extern float gDpiScale;
-
-	void W(uint inElementCount);
-	void Texture1(Texture& inTexture);
-	void Textures(std::span<Texture> inTextures, const std::string& inName = "Texture", ImGuiTreeNodeFlags inFlags = 0, std::span<Texture> inAdditionalTextures = {});
-}
-
-inline std::filesystem::path gEnsureDumpDirectoryExists()
-{
-	std::filesystem::path directory = ".\\Dump\\";
-	std::filesystem::create_directory(directory);
-
-	return directory;
-}
-
-inline void gOpenDumpDirectoryInExplorer()
-{
-	std::filesystem::path command = "";
-	command += std::filesystem::current_path();
-	command += "\\";
-	command += gEnsureDumpDirectoryExists();
-	ShellExecuteA(nullptr, "explore", command.string().c_str(), nullptr, nullptr, SW_SHOWDEFAULT);
-}
-
-inline void gOpenSceneDirectoryInExplorer(const std::string_view inPath)
-{
-	std::filesystem::path command = "";
-	command += std::filesystem::current_path();
-	command += "\\";
-	command += inPath;
-	ShellExecuteA(nullptr, "explore", command.parent_path().string().c_str(), nullptr, nullptr, SW_SHOWDEFAULT);
-}
-
-void gDumpLuminance();
-void gLoadCamera();
 
 struct CPUTimingScope
 {

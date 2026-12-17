@@ -1,4 +1,5 @@
 #include "Scene.h"
+#include "Support/GUI/GUI.h"
 
 #include "Core/Common.h"
 #include "Renderer/Renderer.h"
@@ -535,6 +536,30 @@ std::vector<ScenePreset> ScenePreset::sPresets =
 
 int ScenePreset::sCurrentIndex = sFindIndex("VeachMISManyLight");
 int ScenePreset::sPreviousIndex = ScenePreset::sCurrentIndex;
+
+void gLoadCamera()
+{
+	auto& preset = ScenePreset::sCurrent();
+
+	gConstants.CameraPosition() = preset.mCameraPosition;
+	gConstants.CameraFront() = preset.mCameraDirection;
+	gConstants.mEmissionBoost = preset.mEmissionBoost;
+	gConstants.mDensityBoost = preset.mDensityBoost;
+	gCameraSettings.mHorizontalFovDegree = preset.mHorizontalFovDegree;
+
+	if (gScene.GetSceneContent().mCameraTransform.has_value())
+	{
+		gConstants.CameraPosition() = gScene.GetSceneContent().mCameraTransform.value()[3];
+		gConstants.CameraFront() = gScene.GetSceneContent().mCameraTransform.value()[2];
+	}
+
+	gConstants.CameraFront() = glm::normalize(gConstants.CameraFront());
+	gConstants.CameraUp() = float4(0, 1, 0, 0);
+	gConstants.CameraLeft() = float4(glm::cross(float3(gConstants.CameraUp()), float3(gConstants.CameraFront())), 0.0f);
+
+	if (gScene.GetSceneContent().mFov.has_value())
+		gCameraSettings.mHorizontalFovDegree = gScene.GetSceneContent().mFov.value();
+}
 
 bool Scene::LoadDummy(SceneContent& ioSceneContent)
 {
@@ -1936,6 +1961,11 @@ void Scene::Render(ID3D12GraphicsCommandList4* inCommandList)
 	for (auto&& visualizer : mNanoVDBVisualizers)
 		gRenderer.mRuntime.mVolume.GenerateTexture(inCommandList, mTextures[visualizer.mTexutureIndex], visualizer.mInstanceIndex);
 	mNanoVDBVisualizers.clear();
+}
+
+void Scene::ImGuiShowTextures()
+{
+	ImGui::Textures(mTextures, "Scene", ImGuiTreeNodeFlags_None);
 }
 
 void Scene::InitializeTextures()

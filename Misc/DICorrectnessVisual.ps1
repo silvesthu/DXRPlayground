@@ -67,10 +67,10 @@ function Explanation($stage,$center){
     $direction=if($center.signedDifference -lt 0){'darker'}elseif($center.signedDifference -gt 0){'brighter'}else{'unchanged'}
     $magnitude=if($center.smallSignal){"$(Num $center.signedDifference) radiance units"}else{"$(Num ([math]::Abs(100*$center.relativeDifference)) 2)%"}
     $inspect=switch($stage.name){
-        initial {'Shader/Renderer/RayQuery.hpp:243-256 and Shader/Features/ReSTIR/Reservoir.h:43-72, target/source PDF and initial normalization.'}
-        temporal {'Shader/Renderer/RayQuery.hpp:274-302, history retargeting, same-pixel camera jitter across strips, and two-stream normalization.'}
-        spatial {'Shader/Renderer/RayQuery.hpp:326-352, neighbor support and spatial normalization.'}
-        combined {'Shader/Renderer/RayQuery.hpp:285-352, temporal output entering spatial reuse.'}
+        initial {'TraceRay initial light-candidate loop in Shader/Renderer/RayQuery.hpp and Reservoir::ComputeContributionWeight in Shader/Features/ReSTIR/Reservoir.h cover target/source PDFs and initial normalization.'}
+        temporal {'TraceRay mReservoirTemporal branch in Shader/Renderer/RayQuery.hpp covers history retargeting, same-pixel camera jitter across strips, and two-stream normalization.'}
+        spatial {'TraceRay mReservoirSpatial branch in Shader/Renderer/RayQuery.hpp covers neighbor support and spatial normalization.'}
+        combined {'TraceRay mReservoirTemporal and mReservoirSpatial branches in Shader/Renderer/RayQuery.hpp cover temporal output entering spatial reuse.'}
         default {'The selected-path reservoir values and stage configuration.'}
     }
     "Measured center is $direction by $magnitude relative to conventional direct lighting. Inspect $inspect The pattern identifies where to investigate, not a proven cause."

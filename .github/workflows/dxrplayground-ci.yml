@@ -19,7 +19,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Compile RayQueryCS with pinned DXC
+      - name: Compile renderer and feature shaders with pinned DXC
         shell: pwsh
         run: ./.github/scripts/TestRayQueryShader.ps1
 

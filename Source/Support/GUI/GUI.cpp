@@ -2,6 +2,7 @@
 #include "Core/Common.h"
 #include "Renderer/Renderer.h"
 #include "Scene/Scene.h"
+#include "Support/File/Capture.h"
 #include "Features/Atmosphere/Atmosphere.h"
 #include "Features/Cloud/Cloud.h"
 

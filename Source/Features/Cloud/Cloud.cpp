@@ -1,6 +1,6 @@
 #include "Cloud.h"
 #include "Renderer/Renderer.h"
-#include "Support/GUI/ImGui/imgui_impl_helper.h"
+#include "Support/GUI/GUI.h"
 
 void Cloud::Update()
 {
