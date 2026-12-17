@@ -15,36 +15,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Executable = (Resolve-Path -LiteralPath $Executable).Path
-$WorkingDirectory = (Resolve-Path -LiteralPath $WorkingDirectory).Path
 $run = Join-Path ([IO.Path]::GetFullPath($Store)) ([guid]::NewGuid().ToString('N'))
 $runtime = Join-Path $run 'runtime'
-[void][IO.Directory]::CreateDirectory($runtime)
-Copy-Item -LiteralPath (Join-Path $WorkingDirectory 'Shader') -Destination $runtime -Recurse
-[void](New-Item -ItemType Junction -Path (Join-Path $runtime 'Asset') -Target (Join-Path $WorkingDirectory 'Asset'))
-$rayQuery = Join-Path $runtime 'Shader\RayQuery.hpp'
-foreach ($pathToCheck in @((Join-Path $runtime 'Shader'), $rayQuery)) {
-    if ((Get-Item -LiteralPath $pathToCheck).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        throw "Expected a private shader copy at $pathToCheck."
-    }
-}
-$originalShader = [IO.File]::ReadAllBytes($rayQuery)
-$originalSource = [Text.Encoding]::UTF8.GetString($originalShader)
-$entry = [regex]::new('(void RayQueryCS\(COMPUTE_SHADER_INPUT\)\s*\{[\s\S]*?\bTraceRay\(pixel_context\);)')
-if ($entry.Matches($originalSource).Count -ne 1) { throw 'RayQueryCS insertion point changed.' }
-$sentinelSource = $entry.Replace($originalSource, {
-    param($match)
-    $match.Value + "`n" + @'
-    if (all(inDispatchThreadID.xy < output_dimensions))
-        ScreenColorUAV[inDispatchThreadID.xy] =
-            float4((mConstants.mPixelDebugCoord.x & 1) ? 0.5 : 0.25, 0.5, 0.75, 1.0);
-'@
-}, 1)
-$faultMarker = 'DXR_LIFECYCLE_RELOAD_FAULT'
-$faultySource = "#if ENTRY_POINT_RayQueryCS`n#error $faultMarker`n#endif`n" + $sentinelSource
+[void][IO.Directory]::CreateDirectory($run)
 
-if (-not ('DXRLifecycleNative' -as [type])) {
-    Add-Type -TypeDefinition @'
+$nativeSource = @'
 using System;
 using System.Collections.Concurrent;
 using System.IO;
@@ -154,21 +129,26 @@ public sealed class DXRLifecycleTrace : IDisposable
     public void Dispose()
     {
         cancel.Cancel();
-        reader?.GetAwaiter().GetResult();
-        ready.Set();
-        cancel.Dispose();
-        data.Dispose();
-        ready.Dispose();
-        memory.Dispose();
+        try { reader?.GetAwaiter().GetResult(); }
+        finally
+        {
+            ready.Set();
+            cancel.Dispose();
+            data.Dispose();
+            ready.Dispose();
+            memory.Dispose();
+        }
     }
 }
 
 public static class DXRLifecycleImage
 {
-    public static object Read(string path)
+    private const int rgba32Float = 2;
+    private const int rgba16Float = 10;
+
+    private static (int width, int height, int format, int dataOffset) ReadHeader(BinaryReader input)
     {
-        using var stream = File.OpenRead(path);
-        using var input = new BinaryReader(stream);
+        Stream stream = input.BaseStream;
         if (input.ReadUInt32() != 0x20534444 || input.ReadUInt32() != 124)
             throw new InvalidDataException("Expected a DDS header.");
         stream.Position = 12;
@@ -176,8 +156,6 @@ public static class DXRLifecycleImage
         int width = input.ReadInt32();
         stream.Position = 84;
         uint fourCC = input.ReadUInt32();
-        const int rgba32Float = 2;
-        const int rgba16Float = 10;
         const uint dx10Header = 0x30315844;
         int dataOffset = fourCC == dx10Header ? 148 : 128;
         stream.Position = 128;
@@ -194,11 +172,22 @@ public static class DXRLifecycleImage
         if (width <= 0 || height <= 0 || stream.Length != dataOffset + (long)pixelBytes * count)
             throw new InvalidDataException("DDS payload does not match its dimensions.");
         stream.Position = dataOffset;
-        float ReadComponent() => format == rgba32Float ? input.ReadSingle() : (float)BitConverter.UInt16BitsToHalf(input.ReadUInt16());
+        return (width, height, format, dataOffset);
+    }
+
+    private static float ReadComponent(BinaryReader input, int format) =>
+        format == rgba32Float ? input.ReadSingle() : (float)BitConverter.UInt16BitsToHalf(input.ReadUInt16());
+
+    public static object Read(string path)
+    {
+        using var input = new BinaryReader(File.OpenRead(path));
+        var (width, height, format, dataOffset) = ReadHeader(input);
+        int count = checked(width * height);
         int nonblack = 0, nonfinite = 0, sentinel = 0, inspectorOdd = 0;
         for (int i = 0; i < count; i++)
         {
-            float r = ReadComponent(), g = ReadComponent(), b = ReadComponent(), a = ReadComponent();
+            float r = ReadComponent(input, format), g = ReadComponent(input, format);
+            float b = ReadComponent(input, format), a = ReadComponent(input, format);
             if (!float.IsFinite(r) || !float.IsFinite(g) || !float.IsFinite(b) || !float.IsFinite(a))
                 nonfinite++;
             if (r != 0 || g != 0 || b != 0)
@@ -210,24 +199,54 @@ public static class DXRLifecycleImage
                     inspectorOdd++;
             }
         }
-        stream.Position = dataOffset;
+        input.BaseStream.Position = dataOffset;
         return new {
             width, height, count, format, nonblack, nonfinite, sentinel, inspectorOdd,
-            sha256 = Convert.ToHexString(SHA256.HashData(stream))
+            sha256 = Convert.ToHexString(SHA256.HashData(input.BaseStream))
         };
+    }
+
+    public static object CompareRgb(string referencePath, string candidatePath)
+    {
+        using var reference = new BinaryReader(File.OpenRead(referencePath));
+        using var candidate = new BinaryReader(File.OpenRead(candidatePath));
+        var (width, height, referenceFormat, _) = ReadHeader(reference);
+        var (candidateWidth, candidateHeight, candidateFormat, _) = ReadHeader(candidate);
+        if (width != candidateWidth || height != candidateHeight)
+            throw new InvalidDataException("DDS dimensions differ.");
+
+        double squaredError = 0, referenceEnergy = 0;
+        int count = checked(width * height);
+        for (int pixel = 0; pixel < count; pixel++)
+        {
+            for (int channel = 0; channel < 3; channel++)
+            {
+                double a = ReadComponent(reference, referenceFormat), b = ReadComponent(candidate, candidateFormat);
+                double difference = a - b;
+                squaredError += difference * difference;
+                referenceEnergy += a * a;
+            }
+            ReadComponent(reference, referenceFormat);
+            ReadComponent(candidate, candidateFormat);
+        }
+        double rmse = Math.Sqrt(squaredError / (3.0 * count));
+        double referenceRms = Math.Sqrt(referenceEnergy / (3.0 * count));
+        if (!double.IsFinite(rmse) || !double.IsFinite(referenceRms))
+            throw new InvalidDataException("Nonfinite RGB values in DDS comparison.");
+        return new { rmse, referenceRms };
     }
 }
 '@
-}
 
 $report = [ordered]@{
     status = 'RUNNING'
     executable = $Executable
-    executableSha256 = (Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash
+    executableSha256 = $null
     workingDirectory = $WorkingDirectory
     runtime = $runtime
-    rayQuerySha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($originalShader))
+    rayQuerySha256 = $null
     captures = [ordered]@{}
+    metrics = [ordered]@{}
     checks = [ordered]@{}
 }
 $process = $null
@@ -287,7 +306,57 @@ function Save-Capture([string]$Name, $Size, [switch]$AllowBlack) {
     return $image
 }
 
+function Measure-CaptureDelta([string]$Reference, [string]$Candidate) {
+    [DXRLifecycleImage]::CompareRgb((Join-Path $run "$Reference.dds"), (Join-Path $run "$Candidate.dds"))
+}
+
+function Assert-CameraReset($Movement, $Reset, [double]$Tolerance) {
+    if ($Movement.rmse -le 20 * $Tolerance) {
+        throw "Camera movement RGB RMSE $($Movement.rmse) is within the noise gate $(20 * $Tolerance)."
+    }
+    $resetTolerance = [Math]::Min($Tolerance, 0.01 * $Movement.rmse)
+    if ($Reset.rmse -gt $resetTolerance) {
+        throw "F6 did not restore the resized view. RGB RMSE $($Reset.rmse) exceeds $resetTolerance."
+    }
+}
+
+function Invoke-Cleanup([string]$Name, [scriptblock]$Action) {
+    try { & $Action }
+    catch { $cleanupErrors.Add("$($Name): $($_.Exception.Message)") }
+}
+
 try {
+    $Executable = (Resolve-Path -LiteralPath $Executable).Path
+    $WorkingDirectory = (Resolve-Path -LiteralPath $WorkingDirectory).Path
+    [void][IO.Directory]::CreateDirectory($runtime)
+    Copy-Item -LiteralPath (Join-Path $WorkingDirectory 'Shader') -Destination $runtime -Recurse
+    [void](New-Item -ItemType Junction -Path (Join-Path $runtime 'Asset') -Target (Join-Path $WorkingDirectory 'Asset'))
+    $rayQuery = Join-Path $runtime 'Shader\RayQuery.hpp'
+    foreach ($pathToCheck in @((Join-Path $runtime 'Shader'), $rayQuery)) {
+        if ((Get-Item -LiteralPath $pathToCheck).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Expected a private shader copy at $pathToCheck."
+        }
+    }
+    $originalShader = [IO.File]::ReadAllBytes($rayQuery)
+    $originalSource = [Text.Encoding]::UTF8.GetString($originalShader)
+    $entry = [regex]::new('(void RayQueryCS\(COMPUTE_SHADER_INPUT\)\s*\{[\s\S]*?\bTraceRay\(pixel_context\);)')
+    if ($entry.Matches($originalSource).Count -ne 1) { throw 'RayQueryCS insertion point changed.' }
+    $sentinelSource = $entry.Replace($originalSource, {
+        param($match)
+        $match.Value + "`n" + @'
+        if (all(inDispatchThreadID.xy < output_dimensions))
+            ScreenColorUAV[inDispatchThreadID.xy] =
+                float4((mConstants.mPixelDebugCoord.x & 1) ? 0.5 : 0.25, 0.5, 0.75, 1.0);
+'@
+    }, 1)
+    $faultMarker = 'DXR_LIFECYCLE_RELOAD_FAULT'
+    $faultySource = "#if ENTRY_POINT_RayQueryCS`n#error $faultMarker`n#endif`n" + $sentinelSource
+    $report.executable = $Executable
+    $report.workingDirectory = $WorkingDirectory
+    $report.executableSha256 = (Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash
+    $report.rayQuerySha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($originalShader))
+    if (-not ('DXRLifecycleNative' -as [type])) { Add-Type -TypeDefinition $nativeSource }
+
     $trace = [DXRLifecycleTrace]::new()
     $trace.Start()
     $start = [Diagnostics.ProcessStartInfo]::new($Executable)
@@ -315,23 +384,30 @@ try {
         $size = Get-ClientSize
         if ($size -and ($size.width -ne $initialSize.width -or $size.height -ne $initialSize.height)) { $size }
     }
-    $resizedImage = Save-Capture 'resized' $resized
+    $null = Save-Capture 'resized' $resized
     $report.checks.resize = $true
 
     Send-Key 0x57 180  # W
-    $movedImage = Save-Capture 'camera-moved' $resized
+    $null = Save-Capture 'camera-moved' $resized
     Send-Key 0x75  # F6
-    $resetImage = Save-Capture 'camera-reset' $resized
-    if ($movedImage.sha256 -eq $resizedImage.sha256 -or $movedImage.sha256 -eq $resetImage.sha256) {
-        throw 'Camera movement/reset did not change rendered pixels.'
-    }
+    $null = Save-Capture 'camera-reset' $resized
+    $movement = Measure-CaptureDelta 'resized' 'camera-moved'
+    $reset = Measure-CaptureDelta 'resized' 'camera-reset'
+    $imageTolerance = 1e-5 * [Math]::Max(1.0, $movement.referenceRms)
+    $report.metrics.cameraMovementRmse = $movement.rmse
+    $report.metrics.cameraResetRmse = $reset.rmse
+    $report.metrics.viewRmseTolerance = $imageTolerance
+    Assert-CameraReset $movement $reset $imageTolerance
     $report.checks.cameraMovementAndReset = $true
-    $report.checks.cameraResetExact = $resetImage.sha256 -eq $resizedImage.sha256
 
     $sceneTrace = $trace.Snapshot().Length
     Send-Key 0x73  # F4
     $null = Wait-Trace $sceneTrace '[CPUTimingScope] sLoadScene takes'
-    $sceneImage = Save-Capture 'scene-reloaded' $resized
+    $null = Save-Capture 'scene-reloaded' $resized
+    $report.metrics.sceneReloadRmse = (Measure-CaptureDelta 'resized' 'scene-reloaded').rmse
+    if ($report.metrics.sceneReloadRmse -gt $imageTolerance) {
+        throw "F4 reloaded the scene, but RGB RMSE $($report.metrics.sceneReloadRmse) exceeds $imageTolerance."
+    }
     $report.checks.sceneReload = $true
 
     $watcher = 'Reload triggered by RayQuery.hpp'
@@ -367,8 +443,11 @@ try {
     $null = Wait-Trace $repairTrace '[RayQueryCS] takes'
     $repairedImage = Save-Capture 'shader-restored' $resized
     if ($repairedImage.sentinel -eq $repairedImage.count) { throw 'The repaired shader did not replace the sentinel.' }
+    $report.metrics.shaderRestoreRmse = (Measure-CaptureDelta 'scene-reloaded' 'shader-restored').rmse
+    if ($report.metrics.shaderRestoreRmse -gt $imageTolerance) {
+        throw "Restored shader RGB RMSE $($report.metrics.shaderRestoreRmse) exceeds $imageTolerance."
+    }
     $report.checks.repairedShader = $true
-    $report.checks.restoredImageExact = $repairedImage.sha256 -eq $sceneImage.sha256
 
     if (!$process.CloseMainWindow() -or !$process.WaitForExit($TimeoutSeconds * 1000)) {
         throw 'The renderer did not shut down after WM_CLOSE.'
@@ -381,17 +460,43 @@ try {
     $report.error = $_.Exception.Message
     throw
 } finally {
-    if ($process -and !$process.HasExited) {
-        [void]$process.CloseMainWindow()
-        if (!$process.WaitForExit(5000)) { $process.Kill() }
+    $passed = $report.status -eq 'PASS'
+    $cleanupErrors = [Collections.Generic.List[string]]::new()
+    if ($process) {
+        Invoke-Cleanup 'Stop renderer' {
+            if (!$process.HasExited) {
+                [void]$process.CloseMainWindow()
+                if (!$process.WaitForExit(5000)) {
+                    $process.Kill()
+                    if (!$process.WaitForExit(5000)) { throw 'Renderer did not exit after kill.' }
+                }
+            }
+        }
+        Invoke-Cleanup 'Dispose renderer handle' { $process.Dispose() }
+    }
+    if ($ownsShader) {
+        Invoke-Cleanup 'Restore scratch shader' { [IO.File]::WriteAllBytes($rayQuery, $originalShader) }
     }
     if ($trace) {
-        $trace.Snapshot() | Set-Content -LiteralPath (Join-Path $run 'renderer-trace.txt') -Encoding UTF8
-        $trace.Dispose()
+        Invoke-Cleanup 'Save debug trace' {
+            $trace.Snapshot() | Set-Content -LiteralPath (Join-Path $run 'renderer-trace.txt') -Encoding UTF8
+        }
+        Invoke-Cleanup 'Dispose debug trace' { $trace.Dispose() }
     }
-    if ($ownsShader) { [IO.File]::WriteAllBytes($rayQuery, $originalShader) }
-    if ($process) { $process.Dispose() }
+    if ($cleanupErrors.Count) {
+        $report.cleanupErrors = $cleanupErrors.ToArray()
+        if ($passed) {
+            $report.status = 'FAIL'
+            $report.error = 'Lifecycle cleanup failed.'
+        }
+    }
     $reportPath = Join-Path $run 'report.json'
-    $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $reportPath -Encoding UTF8
-    Write-Host "$($report.status) render lifecycle. Report $reportPath"
+    try {
+        $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $reportPath -Encoding UTF8
+        Write-Host "$($report.status) render lifecycle. Report $reportPath"
+    } catch {
+        if ($passed) { throw }
+        Write-Warning "Could not write lifecycle report $($reportPath): $($_.Exception.Message)"
+    }
+    if ($passed -and $cleanupErrors.Count) { throw "$($report.error) See $reportPath." }
 }
