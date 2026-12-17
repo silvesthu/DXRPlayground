@@ -67,10 +67,10 @@ function Explanation($stage,$center){
     $direction=if($center.signedDifference -lt 0){'darker'}elseif($center.signedDifference -gt 0){'brighter'}else{'unchanged'}
     $magnitude=if($center.smallSignal){"$(Num $center.signedDifference) radiance units"}else{"$(Num ([math]::Abs(100*$center.relativeDifference)) 2)%"}
     $inspect=switch($stage.name){
-        initial {'Shader/RayQuery.hpp:243-256 and Shader/Reservoir.h:43-72, target/source PDF and initial normalization.'}
-        temporal {'Shader/RayQuery.hpp:274-302, history retargeting, same-pixel camera jitter across strips, and two-stream normalization.'}
-        spatial {'Shader/RayQuery.hpp:326-352, neighbor support and spatial normalization.'}
-        combined {'Shader/RayQuery.hpp:285-352, temporal output entering spatial reuse.'}
+        initial {'Shader/Renderer/RayQuery.hpp:243-256 and Shader/Features/ReSTIR/Reservoir.h:43-72, target/source PDF and initial normalization.'}
+        temporal {'Shader/Renderer/RayQuery.hpp:274-302, history retargeting, same-pixel camera jitter across strips, and two-stream normalization.'}
+        spatial {'Shader/Renderer/RayQuery.hpp:326-352, neighbor support and spatial normalization.'}
+        combined {'Shader/Renderer/RayQuery.hpp:285-352, temporal output entering spatial reuse.'}
         default {'The selected-path reservoir values and stage configuration.'}
     }
     "Measured center is $direction by $magnitude relative to conventional direct lighting. Inspect $inspect The pattern identifies where to investigate, not a proven cause."

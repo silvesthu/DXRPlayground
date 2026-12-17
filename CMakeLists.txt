@@ -98,7 +98,12 @@ file(GLOB_RECURSE DXRPLAYGROUND_PROJECT_FILES CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/Shader/*.hlsli"  
   "${CMAKE_CURRENT_SOURCE_DIR}/Shader/*.slang"
 )
+file(GLOB DXRPLAYGROUND_VALIDATION_TOOLS CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/Misc/*.ps1"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Misc/*Cases.json"
+)
 list(APPEND DXRPLAYGROUND_PROJECT_FILES
+  ${DXRPLAYGROUND_VALIDATION_TOOLS}
   "${CMAKE_CURRENT_SOURCE_DIR}/dpi.manifest"
   "${CMAKE_CURRENT_SOURCE_DIR}/PostBuild.bat"
 )
@@ -131,7 +136,9 @@ if(_DXRPLAYGROUND_HLSL_FILES)
 endif()
 
 target_include_directories(DXRPlayground PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}
   ${CMAKE_CURRENT_SOURCE_DIR}/Source
+  ${CMAKE_CURRENT_SOURCE_DIR}/Shader
   ${CMAKE_CURRENT_SOURCE_DIR}/Source/Thirdparty
   ${CMAKE_CURRENT_SOURCE_DIR}/Source/Thirdparty/imgui
   ${CMAKE_CURRENT_SOURCE_DIR}/Source/Thirdparty/openvdb
@@ -186,9 +193,26 @@ add_custom_command(TARGET DXRPlayground POST_BUILD
   VERBATIM
 )
 
-source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES
-  ${DXRPLAYGROUND_SOURCES}
-  ${DXRPLAYGROUND_PROJECT_FILES}
+# Mirror C++ ownership and keep shaders next to their host, including like-named headers.
+set(_source_files ${DXRPLAYGROUND_SOURCES})
+foreach(_file IN LISTS DXRPLAYGROUND_PROJECT_FILES)
+  file(RELATIVE_PATH _path "${CMAKE_CURRENT_SOURCE_DIR}" "${_file}")
+  if(_path MATCHES "^Source/")
+    list(APPEND _source_files "${_file}")
+  elseif(_path MATCHES "^Shader/(.+)/[^/]+$")
+    set(_owner "${CMAKE_MATCH_1}")
+    if(_owner MATCHES "^(nanovdb|nvapi|ShaderToHuman)$")
+      set(_owner "Thirdparty/${_owner}")
+    endif()
+    string(REPLACE "/" "\\" _group "${_owner}")
+    source_group("${_group}\\Shader" FILES "${_file}")
+  endif()
+endforeach()
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/Source" FILES ${_source_files})
+source_group("Validation\\Tools" FILES ${DXRPLAYGROUND_VALIDATION_TOOLS})
+source_group("Support\\Application" FILES
+  "${CMAKE_CURRENT_SOURCE_DIR}/dpi.manifest"
+  "${CMAKE_CURRENT_SOURCE_DIR}/PostBuild.bat"
 )
 
 set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT DXRPlayground)

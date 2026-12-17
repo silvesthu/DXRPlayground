@@ -45,7 +45,7 @@ if ($Mode -eq 'Capture') {
     $run = Join-Path (Join-Path $storePath 'runs') $id
     [void](New-Item -ItemType Directory -Path $run -ErrorAction Stop -Force)
     Save-Json (Join-Path $run 'case.json') $spec
-    $provenance=[ordered]@{ executableSha256=(Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash; shaderSha256=(Get-FileHash -LiteralPath (Join-Path $repo 'Shader\RayQuery.hpp') -Algorithm SHA256).Hash; caseFileSha256=(Get-FileHash -LiteralPath $casesPath -Algorithm SHA256).Hash; capturedUtc=[datetime]::UtcNow.ToString('o') }
+    $provenance=[ordered]@{ executableSha256=(Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash; shaderSha256=(Get-FileHash -LiteralPath (Join-Path $repo 'Shader\Renderer\RayQuery.hpp') -Algorithm SHA256).Hash; caseFileSha256=(Get-FileHash -LiteralPath $casesPath -Algorithm SHA256).Hash; capturedUtc=[datetime]::UtcNow.ToString('o') }
     Save-Json (Join-Path $run 'provenance.json') $provenance
 } else {
     Require (![string]::IsNullOrWhiteSpace($RunDir)) 'Analyze requires -RunDir.'

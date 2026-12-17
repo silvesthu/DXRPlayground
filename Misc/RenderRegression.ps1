@@ -105,7 +105,10 @@ function Get-Provenance {
     try { $gpu = @(Get-CimInstance Win32_VideoController | ForEach-Object { [pscustomobject]@{ name=$_.Name; driver=$_.DriverVersion } }) } catch {}
     if (Test-Path -LiteralPath $Executable -PathType Leaf) { $hash = (Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash }
     $shaderHashes = [ordered]@{}
-    foreach ($relative in @('Shader\RayQuery.hpp','Shader\Reservoir.h','Shader\Rtxdi\DI\Reservoir.hlsli')) {
+    foreach ($relative in @(
+        'Shader\Renderer\RayQuery.hpp', 'Shader\Features\ReSTIR\Reservoir.h',
+        'Shader\RayQuery.hpp', 'Shader\Reservoir.h', 'Shader\Rtxdi\DI\Reservoir.hlsli'
+    )) {
         $path = Join-Path $WorkingDirectory $relative
         if (Test-Path -LiteralPath $path -PathType Leaf) { $shaderHashes[$relative] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
     }

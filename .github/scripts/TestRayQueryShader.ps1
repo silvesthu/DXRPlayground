@@ -27,7 +27,7 @@ if ([string]::IsNullOrWhiteSpace($dxc)) {
 }
 if (-not (Test-Path -LiteralPath $dxc)) { throw "DXC executable missing: $dxc" }
 
-$shader = Join-Path $repo 'Shader\RayQuery.hpp'
+$shader = Join-Path $repo 'Shader\Renderer\RayQuery.hpp'
 $output = Join-Path $tempRoot 'RayQueryCS.dxil'
 $includes = @(
     (Join-Path $repo 'Shader'),

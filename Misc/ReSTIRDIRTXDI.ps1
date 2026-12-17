@@ -74,11 +74,11 @@ foreach ($cwd in @($native,$shadow)) {
 $includeSource = Join-Path $runtime 'Include\Rtxdi'
 $includeTarget = Join-Path $shadow 'Shader\Rtxdi'
 Copy-Item -LiteralPath $includeSource -Destination $includeTarget -Recurse -ErrorAction Stop
-$shadowAdapter = Join-Path $shadow 'Shader\Reservoir.h'
+$shadowAdapter = Join-Path $shadow 'Shader\Features\ReSTIR\Reservoir.h'
 Copy-Item -LiteralPath $adapter -Destination $shadowAdapter -Force -ErrorAction Stop
-$rayQuery = Join-Path $shadow 'Shader\RayQuery.hpp'
+$rayQuery = Join-Path $shadow 'Shader\Renderer\RayQuery.hpp'
 $sourceText = [IO.File]::ReadAllText($rayQuery)
-$needle = '#include "Reservoir.h"'
+$needle = '#include "Features/ReSTIR/Reservoir.h"'
 if ($sourceText.Split(@($needle),[StringSplitOptions]::None).Length -ne 2) { throw 'Expected RayQuery reservoir include is not unique' }
 $guard = $needle + [Environment]::NewLine + '#ifndef RTXDI_ORACLE_ACTIVE' + [Environment]::NewLine + '#error RTXDI shadow adapter was not loaded' + [Environment]::NewLine + '#endif'
 [IO.File]::WriteAllText($rayQuery,$sourceText.Replace($needle,$guard),[Text.UTF8Encoding]::new($false))

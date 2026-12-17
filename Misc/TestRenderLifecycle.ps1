@@ -267,7 +267,7 @@ function Wait-Result([string]$Operation, [scriptblock]$Condition) {
 
 function Wait-Trace([int]$From, [string]$Text) {
     Wait-Result $Text {
-        $trace.Snapshot() | Select-Object -Skip $From | Where-Object { $_.Contains($Text) } | Select-Object -First 1
+        $trace.Snapshot() | Select-Object -Skip $From | Where-Object { $_.Replace('\', '/').Contains($Text) } | Select-Object -First 1
     }
 }
 
@@ -331,8 +331,13 @@ try {
     [void][IO.Directory]::CreateDirectory($runtime)
     Copy-Item -LiteralPath (Join-Path $WorkingDirectory 'Shader') -Destination $runtime -Recurse
     [void](New-Item -ItemType Junction -Path (Join-Path $runtime 'Asset') -Target (Join-Path $WorkingDirectory 'Asset'))
-    $rayQuery = Join-Path $runtime 'Shader\RayQuery.hpp'
-    foreach ($pathToCheck in @((Join-Path $runtime 'Shader'), $rayQuery)) {
+    $shaderDirectory = Join-Path $runtime 'Shader'
+    $rayQueryRelative = 'Renderer/RayQuery.hpp'
+    if (!(Test-Path -LiteralPath (Join-Path $shaderDirectory $rayQueryRelative) -PathType Leaf)) {
+        $rayQueryRelative = 'RayQuery.hpp' # Pinned runtimes from before shader organization.
+    }
+    $rayQuery = Join-Path $shaderDirectory $rayQueryRelative
+    foreach ($pathToCheck in @($shaderDirectory, (Split-Path $rayQuery -Parent), $rayQuery)) {
         if ((Get-Item -LiteralPath $pathToCheck).Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw "Expected a private shader copy at $pathToCheck."
         }
@@ -410,7 +415,7 @@ try {
     }
     $report.checks.sceneReload = $true
 
-    $watcher = 'Reload triggered by RayQuery.hpp'
+    $watcher = "Reload triggered by $rayQueryRelative"
     $reloadTrace = $trace.Snapshot().Length
     $ownsShader = $true
     [IO.File]::WriteAllText($rayQuery, $sentinelSource, [Text.UTF8Encoding]::new($false))

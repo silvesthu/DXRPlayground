@@ -1,0 +1,5 @@
+#include "Core/Shared.h"
+#include "Core/Binding.h"
+#include "Core/Common.h"
+#include "Features/Atmosphere/Planet.h"
+#include "Features/Atmosphere/AtmosphereIntegration.h"

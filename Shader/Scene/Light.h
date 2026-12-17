@@ -1,0 +1,118 @@
+#pragma once
+
+#include "Core/Shared.h"
+#include "Core/Binding.h"
+#include "Core/Common.h"
+#include "Renderer/Context.h"
+#include "Features/ReSTIR/Reservoir.h"
+
+namespace LightEvaluation
+{
+	enum ContextType
+	{
+		UV,
+		Input,
+	};
+
+	LightContext GenerateContext(ContextType inContextType, float3 inL, float2 inUV, uint inLightIndex, float3 inLitPositionWS)
+	{
+		USING_RESOURCE(StructuredBuffer<Light>, RaytraceLightsSRV);
+		Light light								= RaytraceLightsSRV[inLightIndex];
+		
+		const float3 vector_to_light			= light.mPosition - inLitPositionWS;
+		const float3 direction_to_light			= normalize(vector_to_light);
+		
+		LightContext light_context				= (LightContext)0;
+		light_context.mL						= 0;
+		light_context.mUV						= inUV;
+		light_context.mSolidAnglePDF			= 0;
+
+		float xi1								= inUV.x;
+		float xi2								= inUV.y;
+		
+		switch (light.mType)
+		{
+		case LightType::Sphere:
+		{
+			// UniformSampleCone / UniformConePdf
+			// https://citeseerx.ist.psu.edu/doc/10.1.1.40.6561
+			// https://www.pbr-book.org/3ed-2018/Monte_Carlo_Integration/2D_Sampling_with_Multidimensional_Transformations#UniformConePdf
+
+			// Position inside light is not proper handled
+			// See https://www.akalin.com/sampling-visible-sphere
+
+			float radius_squared				= light.mHalfExtends.x * light.mHalfExtends.x;
+			float distance_to_light_position_squared = dot(vector_to_light, vector_to_light);
+			float distance_to_light_position	= sqrt(distance_to_light_position_squared);
+
+			float sin_theta_max_squared			= radius_squared / distance_to_light_position_squared;
+			float cos_theta_max					= sqrt(1.0 - clamp(sin_theta_max_squared, 0.0, 1.0));
+
+			// The samples are distributed uniformly over the spherical cap
+			// So pdf is just one over area of it
+			light_context.mSolidAnglePDF		= 1.0 / (2.0 * MATH_PI * (1.0 - cos_theta_max));
+
+			// Note uniform distribution is applied on cos_theta due to the form of spherical integration
+			float cos_theta						= lerp(cos_theta_max, 1.0, xi1);
+			float sin_theta_squared				= 1.0 - cos_theta * cos_theta;
+			float sin_theta						= sqrt(sin_theta_squared);
+
+			float3x3 tangent_space				= GenerateTangentSpace(direction_to_light);
+
+			float phi							= 2.0 * MATH_PI * xi2;
+
+			light_context.mL					= (tangent_space[0] * cos(phi) + tangent_space[1] * sin(phi)) * sin_theta + tangent_space[2] * cos_theta;
+			if (inContextType == ContextType::Input)
+			{
+				light_context.mL				= inL;
+			}
+		}
+		break;
+		case LightType::Rectangle:
+		{
+			// Seems Mitsuba3 just use uniform sampling on rectangle. See Rectangle::sample_position <- Shape::sample_direction
+			// Alternatively sampling of spherical rectangles / triangles could be used (Sample with solid angle instead of surface area)
+
+			float3 vector_to_sample				= vector_to_light;
+			vector_to_sample					+= light.mTangent * light.mHalfExtends.x * (xi1 * 2.0 - 1.0);
+			vector_to_sample					+= light.mBitangent * light.mHalfExtends.y * (xi2 * 2.0 - 1.0);
+
+			light_context.mL					= normalize(vector_to_sample);
+			if (inContextType == ContextType::Input)
+			{
+				// [TODO] Validate this
+
+				light_context.mL				= inL;
+				float t							= dot(-vector_to_light, light.mNormal) / dot(-light_context.mL, light.mNormal);
+				vector_to_sample				= light_context.mL * t;
+			}
+
+			float distance_to_sample_position	= length(vector_to_sample);
+			float surface_area					= 4.0 * light.mHalfExtends.x * light.mHalfExtends.y;
+			float pdf_position					= 1.0 / surface_area;
+			float denom							= max(dot(-light_context.mL, light.mNormal), 0.0);
+			float pdf_direction					= pdf_position * (distance_to_sample_position * distance_to_sample_position) / denom;
+
+			light_context.mSolidAnglePDF		= pdf_direction;
+
+			if (denom == 0.0)
+				light_context.mSolidAnglePDF	= 0;
+		}
+		break;
+		default: break;
+		}
+
+		light_context.mLightIndex				= inLightIndex;
+		return light_context;
+	}
+
+	LightContext UniformSelect(float3 inLitPositionWS, inout uint ioRandomState)
+	{
+		USING_RESOURCE(StructuredBuffer<Light>, RaytraceLightsSRV);
+
+		uint light_index	= min(RandomFloat01(ioRandomState) * mConstants.mLightCount, mConstants.mLightCount - 1);
+		float2 uv			= float2(RandomFloat01(ioRandomState), RandomFloat01(ioRandomState));
+		return LightEvaluation::GenerateContext(LightEvaluation::ContextType::UV, ContextConstant::sDirectionUnused, uv, light_index, inLitPositionWS);
+	}
+}
+

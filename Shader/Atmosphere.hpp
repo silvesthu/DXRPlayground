@@ -1,5 +1,0 @@
-#include "Shared.h"
-#include "Binding.h"
-#include "Common.h"
-#include "Planet.h"
-#include "AtmosphereIntegration.h"
