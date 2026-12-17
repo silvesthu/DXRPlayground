@@ -410,6 +410,7 @@ extern DisplaySettings gDisplaySettings;
 extern ID3D12Fence* 						gIncrementalFence;			// Fence value increment each frame (most time)
 extern HANDLE                       		gIncrementalFenceEvent;		// Allow CPU to wait on fence
 extern UINT64                       		gFenceLastSignaledValue;
+void									gWaitForGPU();
 
 extern IDXGISwapChain3* 					gSwapChain;
 extern HANDLE                       		gSwapChainWaitableObject;
