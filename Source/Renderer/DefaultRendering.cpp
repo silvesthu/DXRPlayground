@@ -365,16 +365,7 @@ void DefaultRendering::Render(ID3D12GraphicsCommandList4* command_list, ID3D12Re
 
 	// BRDF Slice
 	if (!gHeadless)
-	{
-		GPU_TIMING_SCOPE("BRDFSlice", command_list, &gStats.mGPUTimingMS.mBRDFSlice);
-
-		gRenderer.Setup(gRenderer.mRuntime.mBRDFSliceShader);
-
-		BarrierScope scope(command_list, gRenderer.mRuntime.mBRDFSliceTexture.mResource.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-		command_list->Dispatch(gAlignUpDiv(gRenderer.mRuntime.mBRDFSliceTexture.mWidth, 8u), gAlignUpDiv(gRenderer.mRuntime.mBRDFSliceTexture.mHeight, 8u), 1);
-
-		gBarrierUAV(command_list, nullptr);
-	}
+		gRenderer.mRuntime.mBRDFExplorer.Render(command_list);
 
 	// Clear
 	if (!gHeadless)
@@ -428,35 +419,7 @@ void DefaultRendering::Render(ID3D12GraphicsCommandList4* command_list, ID3D12Re
 		gBarrierUAV(command_list, nullptr);
 	}
 
-	// ReservoirInitialize
-	{
-		GPU_TIMING_SCOPE("ReservoirInitialize", command_list, &gStats.mGPUTimingMS.mReservoirInitialize);
-
-		gRenderer.Setup(gRenderer.mRuntime.mReservoirInitializeShader);
-		command_list->Dispatch(gAlignUpDiv(gRenderer.mScreenSize.x, 8u), gAlignUpDiv(gRenderer.mScreenSize.y, 8u), 1);
-
-		gBarrierUAV(command_list, nullptr);
-	}
-
-	// ReservoirTemporal
-	{
-		GPU_TIMING_SCOPE("ReservoirTemporal", command_list, &gStats.mGPUTimingMS.mReservoirTemporal);
-
-		gRenderer.Setup(gRenderer.mRuntime.mReservoirTemporalShader);
-		command_list->Dispatch(gAlignUpDiv(gRenderer.mScreenSize.x, 8u), gAlignUpDiv(gRenderer.mScreenSize.y, 8u), 1);
-
-		gBarrierUAV(command_list, nullptr);
-	}
-
-	// ReservoirSpatial
-	{
-		GPU_TIMING_SCOPE("ReservoirSpatial", command_list, &gStats.mGPUTimingMS.mReservoirSpatial);
-
-		gRenderer.Setup(gRenderer.mRuntime.mReservoirSpatialShader);
-		command_list->Dispatch(gAlignUpDiv(gRenderer.mScreenSize.x, 8u), gAlignUpDiv(gRenderer.mScreenSize.y, 8u), 1);
-
-		gBarrierUAV(command_list, nullptr);
-	}
+	gRenderer.mRuntime.mReSTIR.Render(command_list);
 
 	// RayQuery
 	{

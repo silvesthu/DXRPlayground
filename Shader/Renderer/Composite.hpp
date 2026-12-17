@@ -2,8 +2,6 @@
 #include "Core/Binding.h"
 #include "Core/Common.h"
 #include "Support/DebugUtils.h"
-#include "Features/BRDFExplorer/BRDFExplorer.h"
-#include "Features/Volume/NanoVDB.h"
 
 #include "ShaderToHuman/s2h.hlsl"
 
@@ -209,23 +207,6 @@ void GeneratTextureCS(COMPUTE_SHADER_INPUT)
 }
 
 [numthreads(8, 8, 1)]
-void BRDFSliceCS(COMPUTE_SHADER_INPUT)
-{
-	USING_RESOURCE(RWTexture2D<float4>, BRDFSliceUAV);
-
-	uint2 dimensions;
-	BRDFSliceUAV.GetDimensions(dimensions.x, dimensions.y);
-
-	float2 texCoord = (inDispatchThreadID.xy + 0.5) / dimensions;	// [0, 1]
-	texCoord.y = 1.0 - texCoord.y;									// match GLSL
-	texCoord *= (MATH_PI / 2.0);									// thetaH, thetaD
-	float4 fragColor = 0;
-	BRDFExplorer::BRDFSlice(texCoord, fragColor);
-
-	BRDFSliceUAV[inDispatchThreadID.xy] = fragColor;
-}
-
-[numthreads(8, 8, 1)]
 void ReadbackCS(COMPUTE_SHADER_INPUT)
 {
 	USING_RESOURCE(Texture2D<float4>, ScreenColorSRV);
@@ -311,24 +292,4 @@ float4 LineHiddenPS(float4 position : SV_POSITION, in float4 inColor : COLOR) : 
 	}
 
 	return float4(inColor.xyz, 1.0);
-}
-
-[numthreads(8, 8, 1)]
-void NanoVDBVisualizeCS(COMPUTE_SHADER_INPUT)
-{
-	USING_RESOURCE(StructuredBuffer<InstanceData>, RaytraceInstanceDataSRV);
-
-	uint instance_index							= mRootConstants.mData0.x;
-	uint uav_index								= mRootConstants.mData0.y;
-
-	InstanceData instance_data					= RaytraceInstanceDataSRV[instance_index];
-
-	RWTexture3D<float> output					= ResourceDescriptorHeap[uav_index];
-	if (any(inDispatchThreadID >= instance_data.mMediumNanoVBD.mSize))
-		return;
-
-	NanoVDBContext context;
-	context.Initialize(instance_data.mMediumNanoVBD);
-	float density								= context.SampleCoords(inDispatchThreadID.xyz);
-	output[inDispatchThreadID.xyz]				= density;
 }

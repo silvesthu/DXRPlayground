@@ -199,19 +199,7 @@ void gPrepareImGui()
 				RadioButton(name.data(), reinterpret_cast<int*>(&gConstants.mSampleMode), i);
 			}
 
-			Checkbox("ReSTIR", (bool*)&gConstants.mReSTIR.mEnabled);
-			SameLine();
-			Separator();
-			{
-				if (SliderInt("Initial Sample Count", reinterpret_cast<int*>(&gConstants.mReSTIR.mInitialSampleCount), 1, 8))
-					gRenderer.mFrameResetRequested = true;
-
-				if (SliderInt("Temporal Sample Count", reinterpret_cast<int*>(&gConstants.mReSTIR.mSampleCountTemporal), 0, 1))
-					gRenderer.mFrameResetRequested = true;
-
-				if (SliderInt("Spatial Sample Count", reinterpret_cast<int*>(&gConstants.mReSTIR.mSampleCountSpatial), 0, 8))
-					gRenderer.mFrameResetRequested = true;
-			}
+			gRenderer.mRuntime.mReSTIR.ImGuiShowMenus();
 		}
 
 		if (CollapsingHeader("Accumulation", ImGuiTreeNodeFlags_DefaultOpen))
@@ -333,33 +321,7 @@ void gPrepareImGui()
 		}
 
 		if (CollapsingHeader("BRDF Explorer"))
-		{
-			Texture1(gRenderer.mRuntime.mBRDFSliceTexture);
-
-			ColorEdit3("BaseColor", &gConstants.mBRDFExplorer.mBaseColor.x);
-			SliderFloat("Metallic", &gConstants.mBRDFExplorer.mMetallic, 0.0f, 1.0f);
-			SliderFloat("Subsurface", &gConstants.mBRDFExplorer.mSubsurface, 0.0f, 1.0f);
-			SliderFloat("Specular", &gConstants.mBRDFExplorer.mSpecular, 0.0f, 1.0f);
-			SliderFloat("Roughness", &gConstants.mBRDFExplorer.mRoughness, 0.0f, 1.0f);
-			SliderFloat("SpecularTint", &gConstants.mBRDFExplorer.mSpecularTint, 0.0f, 1.0f);
-			SliderFloat("Anisotropic", &gConstants.mBRDFExplorer.mAnisotropic, 0.0f, 1.0f);
-			SliderFloat("Sheen", &gConstants.mBRDFExplorer.mSheen, 0.0f, 1.0f);
-			SliderFloat("SheenTint", &gConstants.mBRDFExplorer.mSheenTint, 0.0f, 1.0f);
-			SliderFloat("Clearcoat", &gConstants.mBRDFExplorer.mClearcoat, 0.0f, 1.0f);
-			SliderFloat("ClearcoatGloss", &gConstants.mBRDFExplorer.mClearcoatGloss, 0.0f, 1.0f);
-
-			Separator();
-
-			SliderAngle("PhiD", &gConstants.mBRDFExplorer.mPhiD, 0.0f, 180.0f);
-			SliderFloat("Gamma", &gConstants.mBRDFExplorer.mGamma, 1.0f, 2.2f);
-
-			Checkbox("Override Instance", (bool*)& gConstants.mBRDFExplorer.mOverrideInstance);
-
-			if (Button("Reset"))
-			{
-				gConstants.mBRDFExplorer = {};
-			}
-		}
+			gRenderer.mRuntime.mBRDFExplorer.ImGuiShowMenus();
 
 		if (CollapsingHeader("NVAPI", ImGuiTreeNodeFlags_None))
 		{
@@ -478,11 +440,7 @@ void gPrepareImGui()
 			if (Checkbox("Test Slang Shader", &gConfigs.mTestSlangShader))
 				gRenderer.mReloadShader = true;
 
-			if (Checkbox("NanoVDB Generate Texture (in Scene Textures)", &gConfigs.mNanoVDBGenerateTexture))
-				gRenderer.mReloadScene = true;
-
-			if (Checkbox("NanoVDB Use Texture (Require Generate)", &gConfigs.mNanoVDBUseTexture))
-				gRenderer.mReloadShader = true;
+			gRenderer.mRuntime.mVolume.ImGuiShowMenus();
 		}
 
 		// Floating items

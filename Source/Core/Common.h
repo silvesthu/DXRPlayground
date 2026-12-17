@@ -936,7 +936,7 @@ namespace ImGui
 
 	void W(uint inElementCount);
 	void Texture1(Texture& inTexture);
-	void Textures(std::span<Texture> inTextures, const std::string& inName = "Texture", ImGuiTreeNodeFlags inFlags = 0);
+	void Textures(std::span<Texture> inTextures, const std::string& inName = "Texture", ImGuiTreeNodeFlags inFlags = 0, std::span<Texture> inAdditionalTextures = {});
 }
 
 inline std::filesystem::path gEnsureDumpDirectoryExists()

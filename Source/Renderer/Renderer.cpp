@@ -731,6 +731,7 @@ void Renderer::Initialize()
 {
 	mCompiler.Initialize();
 
+	mRuntime.mBRDFExplorer.mBRDFSliceTexture.Initialize();
 	for (auto&& texture : mRuntime.mTextures)
 		texture.Initialize();
 	
@@ -749,6 +750,7 @@ void Renderer::Finalize()
 
 void Renderer::Render(ID3D12GraphicsCommandList4* inCommandList)
 {
+	mRuntime.mBRDFExplorer.mBRDFSliceTexture.UpdateGPU(inCommandList);
 	for (auto&& texture : mRuntime.mTextures)
 		texture.UpdateGPU(inCommandList);
 
@@ -768,8 +770,8 @@ void Renderer::Render(ID3D12GraphicsCommandList4* inCommandList)
 
 void Renderer::ImGuiShowTextures()
 {
-	ImGui::Textures(mRuntime.mScreenTextures, "Renderer.Screen", ImGuiTreeNodeFlags_DefaultOpen);
-	ImGui::Textures(mRuntime.mTextures, "Renderer", ImGuiTreeNodeFlags_DefaultOpen);
+	ImGui::Textures(mRuntime.mScreenTextures, "Renderer.Screen", ImGuiTreeNodeFlags_DefaultOpen, mRuntime.mReSTIR.mScreenTextures);
+	ImGui::Textures({ &mRuntime.mBRDFExplorer.mBRDFSliceTexture, 1 }, "Renderer", ImGuiTreeNodeFlags_DefaultOpen, mRuntime.mTextures);
 }
 
 void Renderer::InitializeScreenSizeTextures()
@@ -800,6 +802,8 @@ void Renderer::InitializeScreenSizeTextures()
 
 	for (auto&& screen_texture : mRuntime.mScreenTextures)
 		screen_texture.Width(mScreenSize.x).Height(mScreenSize.y).Initialize();
+	for (auto&& screen_texture : mRuntime.mReSTIR.mScreenTextures)
+		screen_texture.Width(mScreenSize.x).Height(mScreenSize.y).Initialize();
 }
 
 void Renderer::FinalizeScreenSizeTextures()
@@ -810,8 +814,22 @@ void Renderer::FinalizeScreenSizeTextures()
 
 void Renderer::InitializeShaders()
 {
-	for (auto&& shader : mRuntime.mShaders)
-		mCompiler.CompileShader(shader);
+	mCompiler.CompileShader(mRuntime.mRayQueryShader);
+	mRuntime.mReSTIR.CompileShaders();
+	mCompiler.CompileShader(mRuntime.mDepthShader);
+	mCompiler.CompileShader(mRuntime.mClearScreenShader);
+	mCompiler.CompileShader(mRuntime.mClearDebugShader);
+	mCompiler.CompileShader(mRuntime.mClearBufferShader);
+	mCompiler.CompileShader(mRuntime.mGenerateTextureShader);
+	mCompiler.CompileShader(mRuntime.mBRDFExplorer.mBRDFSliceShader);
+	mCompiler.CompileShader(mRuntime.mReadbackShader);
+	mCompiler.CompileShader(mRuntime.mVolume.mNanoVDBVisualizeShader);
+	mCompiler.CompileShader(mRuntime.mDiffTexture2DShader);
+	mCompiler.CompileShader(mRuntime.mDiffTexture3DShader);
+	mCompiler.CompileShader(mRuntime.mLineShader);
+	mCompiler.CompileShader(mRuntime.mLineHiddenShader);
+	mCompiler.CompileShader(mRuntime.mCompositeShader);
+	mCompiler.CompileShader(mRuntime.mSlangShader);
 
 	if (gConfigs.mTestHitShader)
 	{

@@ -475,13 +475,15 @@ namespace ImGui
 		}
 	}
 
-	void Textures(std::span<Texture> inTextures, const std::string& inName, ImGuiTreeNodeFlags inFlags)
+	void Textures(std::span<Texture> inTextures, const std::string& inName, ImGuiTreeNodeFlags inFlags, std::span<Texture> inAdditionalTextures)
 	{
 		if (ImGui::Begin("Textures"))
 		{
 			if (ImGui::TreeNodeEx(inName.c_str(), inFlags))
 			{
 				for (auto&& texture : inTextures)
+					Texture1(texture);
+				for (auto&& texture : inAdditionalTextures)
 					Texture1(texture);
 
 				ImGui::TreePop();

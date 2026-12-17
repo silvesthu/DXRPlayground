@@ -1,6 +1,9 @@
 #pragma once
 
 #include "Core/Common.h"
+#include "Features/BRDFExplorer/BRDFExplorer.h"
+#include "Features/ReSTIR/ReSTIR.h"
+#include "Features/Volume/Volume.h"
 
 static constexpr DXGI_FORMAT					kBackBufferFormat			= DXGI_FORMAT_R8G8B8A8_UNORM;
 static constexpr uint							kTimestampCount				= 1024;
@@ -9,26 +12,23 @@ struct Renderer
 {
 	struct Runtime : RuntimeBase<Runtime>
 	{
+		ReSTIR									mReSTIR;
+		Volume									mVolume;
+		BRDFExplorer							mBRDFExplorer;
+
 		Shader									mRayQueryShader				= Shader().FileName("Shader/Renderer/RayQuery.hpp").CSName("RayQueryCS");
-		Shader									mReservoirInitializeShader	= Shader().FileName("Shader/Renderer/RayQuery.hpp").CSName("ReservoirInitializeCS");
-		Shader									mReservoirTemporalShader	= Shader().FileName("Shader/Renderer/RayQuery.hpp").CSName("ReservoirTemporalCS");
-		Shader									mReservoirSpatialShader		= Shader().FileName("Shader/Renderer/RayQuery.hpp").CSName("ReservoirSpatialCS");
 		Shader									mDepthShader				= Shader().FileName("Shader/Renderer/RayQuery.hpp").VSName("ScreenspaceTriangleVS").PSName("DepthPS").DepthWrite(true).DSVFormat(DXGI_FORMAT_D32_FLOAT);
 		Shader									mClearScreenShader			= Shader().FileName("Shader/Renderer/Composite.hpp").CSName("ClearScreenCS");
 		Shader									mClearDebugShader			= Shader().FileName("Shader/Renderer/Composite.hpp").CSName("ClearDebugCS");
 		Shader									mClearBufferShader			= Shader().FileName("Shader/Renderer/Composite.hpp").CSName("ClearBufferCS");
 		Shader									mGenerateTextureShader		= Shader().FileName("Shader/Renderer/Composite.hpp").CSName("GeneratTextureCS");
-		Shader									mBRDFSliceShader			= Shader().FileName("Shader/Renderer/Composite.hpp").CSName("BRDFSliceCS");
 		Shader									mReadbackShader				= Shader().FileName("Shader/Renderer/Composite.hpp").CSName("ReadbackCS");
-		Shader									mNanoVDBVisualizeShader		= Shader().FileName("Shader/Renderer/Composite.hpp").CSName("NanoVDBVisualizeCS");
 		Shader									mDiffTexture2DShader		= Shader().FileName("Shader/Validation/DiffTexture.hpp").CSName("DiffTexture2DShader");
 		Shader									mDiffTexture3DShader		= Shader().FileName("Shader/Validation/DiffTexture.hpp").CSName("DiffTexture3DShader");
 		Shader									mLineShader					= Shader().FileName("Shader/Renderer/Composite.hpp").VSName("LineVS").PSName("LinePS").Topology(D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE).DepthFunc(D3D12_COMPARISON_FUNC_LESS).RTVFormat(kBackBufferFormat).DSVFormat(DXGI_FORMAT_D32_FLOAT);
 		Shader									mLineHiddenShader			= Shader().FileName("Shader/Renderer/Composite.hpp").VSName("LineVS").PSName("LineHiddenPS").Topology(D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE).DepthFunc(D3D12_COMPARISON_FUNC_GREATER).RTVFormat(kBackBufferFormat).DSVFormat(DXGI_FORMAT_D32_FLOAT);
 		Shader									mCompositeShader			= Shader().FileName("Shader/Renderer/Composite.hpp").VSName("ScreenspaceTriangleVS").PSName("CompositePS").RTVFormat(kBackBufferFormat).DSVFormat(DXGI_FORMAT_D32_FLOAT);
 		Shader									mSlangShader				= Shader().FileName("Shader/Renderer/Slang.slang").CSName("SlangCS");
-		Shader									mSentinelShader				= Shader();
-		std::span<Shader>						mShaders					= std::span<Shader>(&mRayQueryShader, &mSentinelShader);
 
 		Shader									mRayGenerationShader		= Shader().FileName("Shader/Renderer/RayGeneration.hpp").RayGenerationName("RayGeneration");
 		Shader									mMissShader					= Shader().FileName("Shader/Renderer/Miss.hpp").MissName("Miss");
@@ -46,15 +46,11 @@ struct Renderer
 		Texture									mScreenDebugTexture			= Texture().Format(DXGI_FORMAT_R32G32B32A32_FLOAT).UAVIndex(ViewDescriptorIndex::ScreenDebugUAV).SRVIndex(ViewDescriptorIndex::ScreenDebugSRV).Name("Renderer.ScreenDebugTexture");
 		Texture									mScreenReadbackTexture		= Texture().Format(DXGI_FORMAT_R8G8B8A8_UNORM).UAVIndex(ViewDescriptorIndex::ScreenReadbackUAV).SRVIndex(ViewDescriptorIndex::ScreenReadbackSRV).Name("Renderer.ScreenReadbackTexture");
 		Texture									mScreenDepthTexture			= Texture().Format(DXGI_FORMAT_D32_FLOAT).DSVIndex(DSVDescriptorIndex::ScreenDepth).SRVIndex(ViewDescriptorIndex::ScreenDepthSRV).SRVFormat(DXGI_FORMAT_R32_FLOAT).Name("Renderer.ScreenDepthTexture");
-		Texture									mScreenReservoirInitializeTexture	= Texture().Format(DXGI_FORMAT_R32G32B32A32_UINT).UAVIndex(ViewDescriptorIndex::ScreenReservoirInitializeUAV).SRVIndex(ViewDescriptorIndex::ScreenReservoirInitializeSRV).Name("Renderer.ScreenReservoirInitializeTexture");
-		Texture									mScreenReservoirTemporalTexture		= Texture().Format(DXGI_FORMAT_R32G32B32A32_UINT).UAVIndex(ViewDescriptorIndex::ScreenReservoirTemporalUAV).SRVIndex(ViewDescriptorIndex::ScreenReservoirTemporalSRV).Name("Renderer.ScreenReservoirTemporalTexture");
-		Texture									mScreenReservoirSpatialTexture		= Texture().Format(DXGI_FORMAT_R32G32B32A32_UINT).UAVIndex(ViewDescriptorIndex::ScreenReservoirSpatialUAV).SRVIndex(ViewDescriptorIndex::ScreenReservoirSpatialSRV).Name("Renderer.ScreenReservoirSpatialTexture");
 		// Texture									mScreen9995Texture			= Texture().Format(DXGI_FORMAT_R9G9B9E5_SHAREDEXP).UAVIndex(ViewDescriptorIndex::Screen9995UAV).SRVIndex(ViewDescriptorIndex::Screen9995SRV).Name("Renderer.Screen9995Texture");
 
 		Texture									mScreenSentinelTexture;
 		std::span<Texture>						mScreenTextures				= std::span<Texture>(&mScreenColorTexture, &mScreenSentinelTexture);
 
-		Texture									mBRDFSliceTexture			= Texture().Width(512).Height(512).Format(DXGI_FORMAT_R32G32B32A32_FLOAT).UAVIndex(ViewDescriptorIndex::BRDFSliceUAV).SRVIndex(ViewDescriptorIndex::BRDFSliceSRV).Name("Renderer.BRDFSlice");
 		// Texture									mShapeNoise3DTexture		= Texture().Width(128).Height(128).Depth(128).Format(DXGI_FORMAT_R8_UNORM).SRVIndex(ViewDescriptorIndex::ShapeNoise3DSRV).Name("Renderer.ShapeNoise3D").Path(L"Asset/TileableVolumeNoise/noiseShapePacked.dds");
 		Texture									mErosionNoise3DTexture		= Texture().Width(32).Height(32).Depth(32).Format(DXGI_FORMAT_R8_UNORM).SRVIndex(ViewDescriptorIndex::ErosionNoise3DSRV).Name("Renderer.ErosionNoise3D").Path(L"Asset/TileableVolumeNoise/noiseErosionPacked.dds");
 		// Texture									mUVCheckerTexture			= Texture().Width(1024).Height(1024).Format(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB).SRVIndex(ViewDescriptorIndex::UVCheckerSRV).Name("Renderer.UVCheckerMap").Path(L"Asset/UVChecker-map/UVCheckerMaps/UVCheckerMap01-1024.png");
@@ -62,7 +58,7 @@ struct Renderer
 		Texture									mGenerateTexture			= Texture().Width(2 * 20).Height(2 * 80).Format(DXGI_FORMAT_R8G8B8A8_UNORM).UAVIndex(ViewDescriptorIndex::GeneratedUAV).SRVIndex(ViewDescriptorIndex::GeneratedSRV).Name("Renderer.Generated");
 
 		Texture									mSentinelTexture;
-		std::span<Texture>						mTextures					= std::span<Texture>(&mBRDFSliceTexture, &mSentinelTexture);
+		std::span<Texture>						mTextures					= std::span<Texture>(&mErosionNoise3DTexture, &mSentinelTexture);
 
 		Texture									mBackBuffers[kFrameInFlightCount] = { 
 																			Texture().Format(kBackBufferFormat).RTVIndex(RTVDescriptorIndex::BackBuffer0).Name("Renderer.BackBuffer0"),
