@@ -12,7 +12,8 @@ if (!(Test-Path -LiteralPath $harness -PathType Leaf)) { throw "Render compariso
 $caseData = Get-Content -LiteralPath $casesPath -Raw | ConvertFrom-Json
 $defaultCases = @($caseData.cases | Where-Object { $_.default -eq $true })
 $baselineDir = Join-Path (Join-Path $repo 'Misc\RenderBaselines') $baselineName
-$referenceSpec = $defaultCases[0]
+$referenceSpec = $defaultCases | Where-Object { $_.name -eq 'cornell-surface' }
+if (!$referenceSpec) { throw 'The default cases must include cornell-surface for the artifact controls.' }
 $referenceManifest = Get-Content -LiteralPath (Join-Path (Join-Path $baselineDir $referenceSpec.name) 'manifest.json') -Raw | ConvertFrom-Json
 $width = [int]$referenceManifest.width
 $height = [int]$referenceManifest.height
@@ -75,6 +76,12 @@ function Get-Report([string]$store, [string]$expectedStatus, [string]$expectedDi
 
 $null = Invoke-ArtifactCompare $passStore $baselineDir 0
 $pass = Get-Report $passStore 'PASS' 'Absolute RGB difference'
+foreach ($coreCase in @('cornell-surface', 'cornell-medium')) {
+    $case = $pass.report.cases | Where-Object { $_.name -eq $coreCase }
+    if ($case.firstToSettled.status -ne 'PASS') {
+        throw "Expected a passing first-to-settled change for $coreCase."
+    }
+}
 $failedCase = [string]$referenceSpec.name
 $caseDir = Join-Path $candidateDir $failedCase
 $imagePath = Join-Path $caseDir 'first.rgba32f'
@@ -96,10 +103,35 @@ if ($failedCases.Count -ne 1 -or $failedCases[0].name -ne $failedCase -or $faile
 $relationFailures = @($failure.report.stageSensitivity | Where-Object { $_.status -ne 'PASS' })
 if ($relationFailures.Count -ne 0) { throw 'Synthetic one-pixel control unexpectedly changed a stage relation.' }
 
+function Test-CaptureFailure([string]$store, [string]$expectedError, [string]$expectedChangeStatus) {
+    $null = Invoke-ArtifactCompare $store $candidateDir 1
+    $failure = Get-Report $store 'FAIL' $expectedError
+    $case = $failure.report.cases | Where-Object { $_.name -eq $failedCase }
+    if ($case.status -ne 'FAIL' -or $case.error -notlike "$expectedError*") {
+        throw "Expected '$expectedError' for $failedCase but got '$($case.error)'."
+    }
+    if ($expectedChangeStatus -and $case.firstToSettled.status -ne $expectedChangeStatus) {
+        throw "Expected first-to-settled status $expectedChangeStatus for $failedCase but got '$($case.firstToSettled.status)'."
+    }
+    return $failure.html
+}
+
+$referenceCaseDir = Join-Path $baselineDir $failedCase
+Copy-Item -LiteralPath (Join-Path $referenceCaseDir 'first.rgba32f') -Destination $imagePath -Force
+$settledPath = Join-Path $caseDir 'settled.rgba32f'
+Copy-Item -LiteralPath $imagePath -Destination $settledPath -Force
+$frozenReport = Test-CaptureFailure (Join-Path $runRoot 'frozen-accumulation') "First and settled images did not change enough for $failedCase" 'FAIL'
+
+Copy-Item -LiteralPath (Join-Path $referenceCaseDir 'settled.rgba32f') -Destination $settledPath -Force
+$referenceManifest.captures.settled.frameWeight = 0
+$referenceManifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $caseDir 'manifest.json') -Encoding UTF8
+$weightReport = Test-CaptureFailure (Join-Path $runRoot 'wrong-accumulation-weight') 'Wrong settled Average accumulation weight:'
+
 $summary = @(
     'Hosted artifact validation: identical baseline comparison PASS.'
     'Synthetic one-pixel comparison: expected numeric FAIL detected; test harness PASS.'
-    "Visual reports: $($pass.html) and $($failure.html)"
+    'Frozen accumulation and wrong frame weight: expected capture failures detected.'
+    "Visual reports: $($pass.html), $($failure.html), $frozenReport, $weightReport"
 ) -join [Environment]::NewLine
 Write-Host $summary
 if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $summary }

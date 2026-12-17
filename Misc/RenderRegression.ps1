@@ -158,6 +158,10 @@ function Read-Case([string]$root, $spec, [bool]$fresh, [datetime]$started) {
     foreach ($field in @('sampleMode','accumulationMode','recursionDepthMax','seedPolicy')) {
         Require ($null -ne $c.$field -and "$($c.$field)".Length -gt 0) "Missing effectiveConfig.$($field): $manifestPath"
     }
+    $checkAverageAccumulation = $spec.checks.averageAccumulation -eq $true
+    if ($checkAverageAccumulation) {
+        Require ($c.accumulationMode -ceq 'Average') "Expected Average accumulation: $manifestPath"
+    }
     $o = $m.output
     Require ($o.format -eq 'rgba32f' -and $o.linear -eq $true) "Wrong output format or transfer: $manifestPath"
     Require ("$($o.endianness)".ToLowerInvariant().Contains('little')) "Wrong endianness: $manifestPath"
@@ -171,6 +175,11 @@ function Read-Case([string]$root, $spec, [bool]$fresh, [datetime]$started) {
         $frameIndex = if ($frame -eq 'first') { 0 } else { $SettledFrames - 1 }
         $accumulated = if ($frame -eq 'first') { 1 } else { $SettledFrames }
         Require ($capture.frameIndex -eq $frameIndex -and $capture.accumulatedFrames -eq $accumulated) "Wrong $frame frame metadata: $manifestPath"
+        if ($checkAverageAccumulation) {
+            $expectedWeight = 1.0 / $accumulated
+            $weightError = [Math]::Abs([double]$capture.frameWeight - $expectedWeight)
+            Require ($null -ne $capture.frameWeight -and $weightError -le 1e-6) "Wrong $frame Average accumulation weight: expected $expectedWeight, got $($capture.frameWeight): $manifestPath"
+        }
         Require ($capture.file -eq "$frame.rgba32f") "Wrong $frame image name: $manifestPath"
         $imagePath = Join-Path $dir $capture.file
         if ($fresh) { Require (Test-Path -LiteralPath $imagePath -PathType Leaf) "Missing image: $imagePath" }
@@ -350,7 +359,14 @@ foreach ($spec in $cases) {
         $captures[$spec.name] = $current
         $preExposure = [double]$current.manifest.output.preExposure
         $result.firstToSettled = Measure-Images $current.first $current.settled $preExposure ''
-        if ($null -ne $spec.checks.minFirstSettledChange) { Require ($result.firstToSettled.maxAbsoluteError -gt $spec.checks.minFirstSettledChange) "First and settled images did not change enough for $($spec.name)" }
+        $minimumChange = $spec.checks.minFirstSettledChange
+        $result.firstToSettled.thresholds = [pscustomobject]@{ minFirstSettledChange = $minimumChange }
+        $result.firstToSettled.status = 'MEASURED'
+        if ($null -ne $minimumChange) {
+            $changed = $result.firstToSettled.maxAbsoluteError -gt $minimumChange
+            $result.firstToSettled.status = if ($changed) { 'PASS' } else { 'FAIL' }
+            Require $changed "First and settled images did not change enough for $($spec.name)"
+        }
         if ($Mode -eq 'Record') { $result.status='PASS' }
         else {
             $reference = Read-Case $BaselineDir $spec $false ([datetime]::MinValue)

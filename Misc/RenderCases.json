@@ -16,7 +16,9 @@
       "checks": {
         "minInstances": 1,
         "minLights": 1,
-        "minMeanAbsolute": 1e-9
+        "minMeanAbsolute": 1e-9,
+        "minFirstSettledChange": 0.000001,
+        "averageAccumulation": true
       }
     },
     {
@@ -33,7 +35,9 @@
       "checks": {
         "minInstances": 1,
         "minLights": 1,
-        "minMeanAbsolute": 1e-9
+        "minMeanAbsolute": 1e-9,
+        "minFirstSettledChange": 0.000001,
+        "averageAccumulation": true
       }
     },
     {
