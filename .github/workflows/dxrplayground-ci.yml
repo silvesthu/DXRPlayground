@@ -140,6 +140,7 @@ jobs:
         run: git submodule update --init --recursive -- Source/Thirdparty
 
       - name: Restore native packages and build
+        id: gpu-build
         shell: pwsh
         run: ./.github/scripts/BuildDXRPlayground.ps1
 
@@ -152,19 +153,39 @@ jobs:
           & .\Misc\CheckRenderHealth.ps1 -Executable $exe -RegressionStore $regressionStore -CorrectnessStore $correctnessStore
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Compare Unreal Engine Sky Atmosphere and Mitsuba references
+        if: ${{ !cancelled() && steps.gpu-build.outcome == 'success' }}
+        shell: pwsh
+        env:
+          DXR_FFMPEG: ${{ vars.DXR_FFMPEG }}
+        run: |
+          $referenceStore = Join-Path $env:GITHUB_WORKSPACE ".validation\ci-gpu-external-references\$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'build-ci\Debug\DXRPlayground.exe'
+          & .\Misc\CheckReferenceHealth.ps1 -Executable $exe -OutputDirectory $referenceStore
+          $referenceExit = $LASTEXITCODE
+          $summary = Join-Path $referenceStore 'report.json'
+          if (Test-Path -LiteralPath $summary) {
+            (Get-Content -LiteralPath $summary -Raw | ConvertFrom-Json).checks | ForEach-Object {
+              "- $($_.name) $($_.status) (exit $($_.exitCode))" | Add-Content $env:GITHUB_STEP_SUMMARY
+            }
+          }
+          exit $referenceExit
+
       - name: Redact machine paths from reports
         if: always()
         shell: pwsh
         run: |
           $reportRoots = @(
             (Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-render-regression'),
-            (Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-di-correctness')
+            (Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-di-correctness'),
+            (Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-external-references')
           )
           foreach ($reportsRoot in $reportRoots) {
             if (Test-Path -LiteralPath $reportsRoot) {
-              Get-ChildItem -LiteralPath $reportsRoot -Recurse -File -Include report.json,report.html | ForEach-Object {
+              Get-ChildItem -LiteralPath $reportsRoot -Recurse -File -Include report.json,report.html,*.log | ForEach-Object {
                 $content = [IO.File]::ReadAllText($_.FullName)
-                $content = [regex]::Replace($content, [regex]::Escape($env:GITHUB_WORKSPACE), '<checkout>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+                $workspace = if ($_.Extension -eq '.json') { $env:GITHUB_WORKSPACE.Replace('\','\\') } else { $env:GITHUB_WORKSPACE }
+                $content = [regex]::Replace($content, [regex]::Escape($workspace), '<checkout>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
                 [IO.File]::WriteAllText($_.FullName, $content, [Text.UTF8Encoding]::new($false))
               }
             }
@@ -180,6 +201,21 @@ jobs:
             .validation/ci-gpu-render-regression/**/*.html
             .validation/ci-gpu-di-correctness/**/*.json
             .validation/ci-gpu-di-correctness/**/*.html
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload external reference reports
+        if: ${{ !cancelled() && steps.gpu-build.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: dxr-gpu-external-references
+          path: |
+            .validation/ci-gpu-external-references/**/report.json
+            .validation/ci-gpu-external-references/**/report.html
+            .validation/ci-gpu-external-references/**/sky/*.png
+            .validation/ci-gpu-external-references/**/cornell/comparison.png
+            .validation/ci-gpu-external-references/**/*.log
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14

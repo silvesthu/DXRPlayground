@@ -109,10 +109,10 @@ void RenderValidation::WriteFailure(std::string_view inMessage)
 bool RenderValidation::ParseCommandLine(int inArgCount, wchar_t** inArgv, std::string& outError)
 {
     bool validation_mode = false;
-    const std::array<std::wstring_view, 13> validation_options =
+    const std::array<std::wstring_view, 15> validation_options =
     {
         L"--output", L"--scene", L"--width", L"--height", L"--initial",
-        L"--temporal", L"--spatial", L"--settled-frames", L"--restir-enabled", L"--sample-mode", L"-restir-di-validation", L"--seed-index", L"--di-reference-samples"
+        L"--temporal", L"--spatial", L"--settled-frames", L"--restir-enabled", L"--sample-mode", L"-restir-di-validation", L"--seed-index", L"--di-reference-samples", L"--max-depth", L"--sky-luts"
     };
     for (int index = 1; index < inArgCount; index++)
         validation_mode |= std::wstring_view(inArgv[index]) == L"--validate";
@@ -244,6 +244,16 @@ bool RenderValidation::ParseCommandLine(int inArgCount, wchar_t** inArgv, std::s
         {
             if (!sParseUint(value, 0, 2147483647, mOptions.mSeedIndex)) { outError = "Seed index must be in [0, 2147483647]"; mExitCode = 2; return false; }
         }
+        else if (option == L"--sky-luts")
+        {
+            uint enabled = 0;
+            if (!sParseUint(value, 0, 1, enabled)) { outError = "Sky LUT capture must be 0 or 1"; mExitCode = 2; return false; }
+            mOptions.mCaptureSkyLuts = enabled != 0;
+        }
+        else if (option == L"--max-depth")
+        {
+            if (!sParseUint(value, 1, 65, mOptions.mMaxDepth)) { outError = "Max depth must be in [1, 65]"; mExitCode = 2; return false; }
+        }
         else if (option == L"--di-reference-samples")
         {
             if (!sParseUint(value, 0, 64, mOptions.mDIReferenceSampleCount)) { outError = "DI reference sample count must be in [0, 64]"; mExitCode = 2; return false; }
@@ -259,6 +269,13 @@ bool RenderValidation::ParseCommandLine(int inArgCount, wchar_t** inArgv, std::s
     if (!(has_output && has_scene && has_width && has_height && has_settled_frames))
     {
         outError = "Validation requires output, scene, width, height, and settled-frames";
+        mExitCode = 2;
+        return false;
+    }
+
+    if (mOptions.mCaptureSkyLuts && mOptions.mScenePreset != "Hillaire20")
+    {
+        outError = "Sky LUT capture requires the Hillaire20 scene";
         mExitCode = 2;
         return false;
     }
@@ -316,7 +333,7 @@ bool RenderValidation::Begin(std::string& outError)
     return true;
 }
 
-void RenderValidation::SetSceneInfo(std::string_view inPreset, std::string_view inSourcePath, uint inInstanceCount, uint inLightCount, uint inRecursionDepthMax, bool inDummyFallback)
+void RenderValidation::SetSceneInfo(std::string_view inPreset, std::string_view inSourcePath, uint inInstanceCount, uint inLightCount, uint inRecursionDepthMax, float inEmissionBoost, bool inDummyFallback)
 {
     mOptions.mScenePreset = std::string(inPreset);
     std::error_code error_code;
@@ -325,6 +342,7 @@ void RenderValidation::SetSceneInfo(std::string_view inPreset, std::string_view 
     mInstanceCount = inInstanceCount;
     mLightCount = inLightCount;
     mRecursionDepthMax = inRecursionDepthMax;
+    mEmissionBoost = inEmissionBoost;
     mDummyFallback = inDummyFallback;
 }
 
@@ -424,6 +442,7 @@ bool RenderValidation::WriteManifest(std::string& outError)
         << "    \"sampleMode\": \"" << sample_mode << "\",\n"
         << "    \"accumulationMode\": \"Average\",\n"
         << "    \"recursionDepthMax\": " << mRecursionDepthMax << ",\n"
+        << "    \"emissionBoost\": " << mEmissionBoost << ",\n"
         << "    \"seedIndex\": " << mOptions.mSeedIndex << ",\n"
         << "    \"directReference\": " << (mOptions.mDIReferenceSampleCount > 0 ? "true" : "false") << ",\n"
         << "    \"diReferenceSamples\": " << mOptions.mDIReferenceSampleCount << ",\n"
@@ -469,7 +488,7 @@ bool RenderValidation::CaptureFrame(ID3D12CommandQueue* inCommandQueue, ID3D12Re
             mExitCode = 4;
             return false;
         }
-        if (!WriteManifest(outError))
+        if ((mOptions.mCaptureSkyLuts && !WriteSkyLutCapture(inCommandQueue, outError)) || !WriteManifest(outError))
         {
             mExitCode = 4;
             return false;

@@ -6,6 +6,7 @@ struct RenderValidationOptions
 {
     bool mEnabled = false;
     bool mReSTIREnabled = false;
+    bool mCaptureSkyLuts = false;
     std::filesystem::path mOutputDirectory;
     std::string mScenePreset;
     uint2 mScreenSize = { 0, 0 };
@@ -15,6 +16,7 @@ struct RenderValidationOptions
     uint mTemporalSampleCount = 0;
     uint mSpatialSampleCount = 0;
     uint mSettledFrameCount = 0;
+    uint mMaxDepth = 0;
     SampleMode mSampleMode = SampleMode::MIS;
 };
 
@@ -23,7 +25,7 @@ class RenderValidation
 public:
     bool ParseCommandLine(int inArgCount, wchar_t** inArgv, std::string& outError);
     bool Begin(std::string& outError);
-    void SetSceneInfo(std::string_view inPreset, std::string_view inSourcePath, uint inInstanceCount, uint inLightCount, uint inRecursionDepthMax, bool inDummyFallback);
+    void SetSceneInfo(std::string_view inPreset, std::string_view inSourcePath, uint inInstanceCount, uint inLightCount, uint inRecursionDepthMax, float inEmissionBoost, bool inDummyFallback);
     bool CaptureFrame(ID3D12CommandQueue* inCommandQueue, ID3D12Resource* inScreenColor, uint inFrameIndex, float inFrameWeight, std::string& outError);
 
     bool IsEnabled() const { return mOptions.mEnabled; }
@@ -43,6 +45,7 @@ private:
 
     bool WriteCapture(ID3D12CommandQueue* inCommandQueue, ID3D12Resource* inScreenColor, std::string_view inName, CaptureInfo& outInfo, uint inFrameIndex, float inFrameWeight, std::string& outError);
     bool WriteManifest(std::string& outError);
+    bool WriteSkyLutCapture(ID3D12CommandQueue* inCommandQueue, std::string& outError);
     void WriteFailure(std::string_view inMessage);
 
     RenderValidationOptions mOptions;
@@ -51,6 +54,7 @@ private:
     uint mLightCount = 0;
     bool mDummyFallback = false;
     uint mRecursionDepthMax = 0;
+    float mEmissionBoost = 1.0f;
     CaptureInfo mFirstCapture;
     CaptureInfo mSettledCapture;
     bool mStarted = false;

@@ -280,6 +280,8 @@ int sStartup(WNDCLASSEX& wc, HWND& hwnd)
 	if (gRenderValidation.IsEnabled())
 	{
 		const auto& options = gRenderValidation.Options();
+		if (options.mMaxDepth != 0)
+			gConstants.mRecursionDepthCountMax = options.mMaxDepth;
 		const auto& scene_content = gScene.GetSceneContent();
 		bool dummy_fallback = scene_content.mInstanceInfos.size() == 1 && scene_content.mInstanceInfos.front().mName == "DummyInstance";
 		if ((!ScenePreset::sCurrent().mPath.empty() && (scene_content.mInstanceDatas.empty() || dummy_fallback)) || (options.mDIReferenceSampleCount > 0 && (scene_content.mLights.empty() || gConstants.mRecursionDepthCountMax != 1)))
@@ -309,7 +311,7 @@ int sStartup(WNDCLASSEX& wc, HWND& hwnd)
 			gRenderer.mSequenceDumpPNG = false;
 			gRenderer.mFrameResetRequested = true;
 			std::string source_path(ScenePreset::sCurrent().mPath);
-			gRenderValidation.SetSceneInfo(ScenePreset::sCurrent().mName, source_path, static_cast<uint>(scene_content.mInstanceDatas.size()), static_cast<uint>(scene_content.mLights.size()), gConstants.mRecursionDepthCountMax, dummy_fallback);
+			gRenderValidation.SetSceneInfo(ScenePreset::sCurrent().mName, source_path, static_cast<uint>(scene_content.mInstanceDatas.size()), static_cast<uint>(scene_content.mLights.size()), gConstants.mRecursionDepthCountMax, gConstants.mEmissionBoost, dummy_fallback);
 		}
 	}
 
