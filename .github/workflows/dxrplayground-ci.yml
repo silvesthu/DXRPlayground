@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   shader-compile:
-    name: Compile RayQueryCS
+    name: Compile renderer and feature shaders
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
@@ -171,6 +171,23 @@ jobs:
           }
           exit $referenceExit
 
+      - name: Check Fluid projection, advection and render integration
+        if: ${{ !cancelled() && steps.gpu-build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $fluidStore = Join-Path $env:GITHUB_WORKSPACE ".validation\ci-gpu-fluid\$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'build-ci\Debug\DXRPlayground.exe'
+          & .\Misc\TestFluid.ps1 -Executable $exe -OutputDirectory $fluidStore
+
+      - name: Compare reservoir algebra against pinned NVIDIA RTXDI
+        if: ${{ !cancelled() && steps.gpu-build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $rtxdiStore = Join-Path $env:GITHUB_WORKSPACE ".validation\ci-gpu-rtxdi\$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'build-ci\Debug\DXRPlayground.exe'
+          & .\Misc\ReSTIRDIRTXDI.ps1 -Executable $exe -Case All -Store "$rtxdiStore\reports" -ScratchRoot "$rtxdiStore\scratch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Redact machine paths from reports
         if: always()
         shell: pwsh
@@ -178,11 +195,13 @@ jobs:
           $reportRoots = @(
             (Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-render-regression'),
             (Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-di-correctness'),
-            (Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-external-references')
+            (Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-external-references'),
+            (Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-fluid'),
+            (Join-Path $env:GITHUB_WORKSPACE '.validation\ci-gpu-rtxdi')
           )
           foreach ($reportsRoot in $reportRoots) {
             if (Test-Path -LiteralPath $reportsRoot) {
-              Get-ChildItem -LiteralPath $reportsRoot -Recurse -File -Include report.json,report.html,*.log | ForEach-Object {
+              Get-ChildItem -LiteralPath $reportsRoot -Recurse -File -Include report.json,report.html,variant.json,*-negative-control.json,*.log | ForEach-Object {
                 $content = [IO.File]::ReadAllText($_.FullName)
                 $workspace = if ($_.Extension -eq '.json') { $env:GITHUB_WORKSPACE.Replace('\','\\') } else { $env:GITHUB_WORKSPACE }
                 $content = [regex]::Replace($content, [regex]::Escape($workspace), '<checkout>', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
@@ -216,6 +235,23 @@ jobs:
             .validation/ci-gpu-external-references/**/sky/*.png
             .validation/ci-gpu-external-references/**/cornell/comparison.png
             .validation/ci-gpu-external-references/**/*.log
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload Fluid and RTXDI validation reports
+        if: ${{ !cancelled() && steps.gpu-build.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: dxr-gpu-fluid-and-rtxdi
+          path: |
+            .validation/ci-gpu-fluid/**/report.json
+            .validation/ci-gpu-fluid/**/report.html
+            .validation/ci-gpu-fluid/**/comparison.png
+            .validation/ci-gpu-rtxdi/**/report.json
+            .validation/ci-gpu-rtxdi/**/report.html
+            .validation/ci-gpu-rtxdi/**/variant.json
+            .validation/ci-gpu-rtxdi/**/*-negative-control.json
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14

@@ -9,6 +9,8 @@ struct RenderValidationOptions
     bool mCaptureSkyLuts = false;
     std::filesystem::path mOutputDirectory;
     std::string mScenePreset;
+    std::string mFluidInstance;
+    uint mFluidTicks = 0;
     uint2 mScreenSize = { 0, 0 };
     uint mInitialSampleCount = 1;
     uint mSeedIndex = 0;
@@ -46,6 +48,7 @@ private:
     bool WriteCapture(ID3D12CommandQueue* inCommandQueue, ID3D12Resource* inScreenColor, std::string_view inName, CaptureInfo& outInfo, uint inFrameIndex, float inFrameWeight, std::string& outError);
     bool WriteManifest(std::string& outError);
     bool WriteSkyLutCapture(ID3D12CommandQueue* inCommandQueue, std::string& outError);
+    bool WriteFluidCapture(ID3D12CommandQueue* inCommandQueue, std::string& outError);
     void WriteFailure(std::string_view inMessage);
 
     RenderValidationOptions mOptions;

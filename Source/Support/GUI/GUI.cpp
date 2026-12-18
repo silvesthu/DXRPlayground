@@ -5,6 +5,7 @@
 #include "Support/File/Capture.h"
 #include "Features/Atmosphere/Atmosphere.h"
 #include "Features/Cloud/Cloud.h"
+#include "Features/Fluid/Fluid.h"
 
 void gPrepareImGui()
 {
@@ -295,6 +296,11 @@ void gPrepareImGui()
 
 			InputFloat("Emission Boost", &gConstants.mEmissionBoost, 10000.0f, 100000.0f);
 			SliderFloat("Density Boost", &gConstants.mDensityBoost, 10.0f, 100.0f);
+		}
+
+		if (CollapsingHeader("Fluid"))
+		{
+			gFluid.ImGuiShowMenus();
 		}
 
 		if (CollapsingHeader("Atmosphere"))

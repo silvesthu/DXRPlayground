@@ -4,6 +4,7 @@
 #include "Support/File/Capture.h"
 #include "Features/Atmosphere/Atmosphere.h"
 #include "Features/Cloud/Cloud.h"
+#include "Features/Fluid/Fluid.h"
 
 static void sLoadScene(bool inLoadCamera)
 {
@@ -16,6 +17,7 @@ static void sLoadScene(bool inLoadCamera)
 
 	gScene.Unload();
 	gScene.Load(preset);
+	gFluid.OnSceneLoaded();
 	gScene.UpdateGPU(gCommandList);
 
 	gConstants.mSunAzimuth = preset.mSunAzimuth;
@@ -50,6 +52,7 @@ void DefaultRendering::FinalizeFeatures()
 {
 	gAtmosphere.Finalize();
 	gCloud.Finalize();
+	gFluid.Finalize();
 }
 
 void DefaultRendering::Finalize()
@@ -249,7 +252,10 @@ void DefaultRendering::Render(ID3D12GraphicsCommandList4* command_list, ID3D12Re
 
 		gAtmosphere.mRuntime.mBruneton17.mRecomputeRequested = true;
 		gCloud.mRecomputeRequested = true;
+		gFluid.ReloadShaders();
 	}
+
+	gFluid.Update();
 
 	// Update and Upload Constants
 	{
@@ -351,6 +357,8 @@ void DefaultRendering::Render(ID3D12GraphicsCommandList4* command_list, ID3D12Re
 
 		gCloud.Render(command_list);
 	}
+
+	gFluid.Render(command_list);
 
 	// Texture Generator
 	{

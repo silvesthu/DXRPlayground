@@ -2,6 +2,7 @@
 
 #include "Core/Shared.h"
 #include "Core/Binding.h"
+#include "Features/Fluid/Surface.h"
 
 namespace ContextConstant
 {
@@ -112,7 +113,7 @@ struct SurfaceContext
 		mVertexNormalWS					= normalize(mul((float3x3) mInstanceData.mInverseTranspose, mVertexNormalOS)); // Allow non-uniform scale
 
 		mUV								= 0;
-		if (mInstanceData.mFlags.mUV)
+		if (mInstanceData.mFlags.mUV || IsFluidSurface(mInstanceID))
 		{
 			mVertexUVs[0]				= RaytraceUVsSRV[indices[0]];
 			mVertexUVs[1]				= RaytraceUVsSRV[indices[1]];
@@ -141,6 +142,9 @@ struct SurfaceContext
 	}
 	float3			Albedo()
 	{
+		if (IsFluidSurface(mInstanceID))
+			return FluidAlbedo(mUV);
+
 		if (BSDF() == BSDF::pbrMetallicRoughness) { return AlbedoGLTF(); }
 		
 #if USE_TEXTURE

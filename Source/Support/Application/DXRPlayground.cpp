@@ -1,4 +1,5 @@
 ﻿#include "Core/Common.h"
+#include "Features/Fluid/Fluid.h"
 
 #include "Renderer/Renderer.h"
 #include "Renderer/DefaultRendering.h"
@@ -72,6 +73,9 @@ int WinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, PSTR lpCmdLine
 
 	if ((lpCmdLine != nullptr && std::string_view(lpCmdLine).starts_with("-headless")) || validation_mode)
 		gHeadless = true;
+
+	if (!gHeadless)
+		gFluid.mProfile.mEnabled = std::any_of(arguments + 1, arguments + argument_count, [](const wchar_t* inArgument) { return std::wstring_view(inArgument) == L"--fluid"; });
 
 	if (validation_mode)
 	{
@@ -288,6 +292,11 @@ int sStartup(WNDCLASSEX& wc, HWND& hwnd)
 		{
 			gTrace("Validation scene failed geometry or DI reference prerequisites\n");
 			gRenderValidation.Fail(5, "Validation scene failed geometry or direct-reference prerequisites");
+			gHeadlessDone = true;
+		}
+		else if (!options.mFluidInstance.empty() && !gFluid.ConfigureValidation(options.mFluidInstance, options.mFluidTicks))
+		{
+			gRenderValidation.Fail(5, std::format("Fluid validation instance is missing or is not a supported diffuse UV surface: {}", options.mFluidInstance));
 			gHeadlessDone = true;
 		}
 		else

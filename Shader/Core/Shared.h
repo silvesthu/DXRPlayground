@@ -229,6 +229,23 @@ enum class ViewDescriptorIndex : uint
 	CloudErosionNoise3DUAV,
 	CloudErosionNoise3DSRV,
 
+	// [Fluid]
+	FluidVelocityUAV,
+	FluidVelocitySRV,
+	FluidVelocityRHSUAV,
+	FluidVelocityRHSSRV,
+	FluidDyeUAV,
+	FluidDyeSRV,
+	FluidDyeTempUAV,
+	FluidDyeTempSRV,
+	FluidPressureUAV,
+	FluidPressureSRV,
+	FluidDivergenceUAV,
+	FluidDivergenceSRV,
+	FluidDisplayUAV,
+	FluidDisplaySRV,
+	FluidInspectUAV,
+
 	Count,
 
 	SceneAutoIndex = Count,		// Indices started from this are allocated incrementally by Scene
@@ -853,7 +870,7 @@ struct Constants
 	VisualizeMode				mVisualizeMode					CONSTANT_DEFAULT(VisualizeMode::None);
 	int							mDebugInstanceID				CONSTANT_DEFAULT(-1);
 	int							mDebugLightIndex				CONSTANT_DEFAULT(-1);
-	uint						GENERATE_PAD_NAME				CONSTANT_DEFAULT(0);
+	uint						mFluidInstanceID				CONSTANT_DEFAULT(InvalidInstanceID);
 
 	uint						mRecursionDepthCountMax			CONSTANT_DEFAULT(1);
 	uint						mRussianRouletteDepth			CONSTANT_DEFAULT(1);

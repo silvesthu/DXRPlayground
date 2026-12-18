@@ -34,6 +34,15 @@ $shaders = [ordered]@{
     ReservoirSpatialCS = 'Shader\Renderer\RayQuery.hpp'
     NanoVDBVisualizeCS = 'Shader\Features\Volume\NanoVDBVisualize.hpp'
     BRDFSliceCS = 'Shader\Features\BRDFExplorer\BRDFSlice.hpp'
+    SeedCS = 'Shader\Features\Fluid\Fluid.hpp'
+    AddSourcesCS = 'Shader\Features\Fluid\Fluid.hpp'
+    DiffuseCS = 'Shader\Features\Fluid\Fluid.hpp'
+    DivergenceCS = 'Shader\Features\Fluid\Fluid.hpp'
+    PressureCS = 'Shader\Features\Fluid\Fluid.hpp'
+    ProjectCS = 'Shader\Features\Fluid\Fluid.hpp'
+    AdvectVelocityCS = 'Shader\Features\Fluid\Fluid.hpp'
+    AdvectDyeCS = 'Shader\Features\Fluid\Fluid.hpp'
+    DisplayCS = 'Shader\Features\Fluid\Fluid.hpp'
 }
 $outputRoot = Join-Path $tempRoot ('dxr-shader-check-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($outputRoot)

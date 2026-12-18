@@ -109,10 +109,10 @@ void RenderValidation::WriteFailure(std::string_view inMessage)
 bool RenderValidation::ParseCommandLine(int inArgCount, wchar_t** inArgv, std::string& outError)
 {
     bool validation_mode = false;
-    const std::array<std::wstring_view, 15> validation_options =
+    const std::array<std::wstring_view, 17> validation_options =
     {
         L"--output", L"--scene", L"--width", L"--height", L"--initial",
-        L"--temporal", L"--spatial", L"--settled-frames", L"--restir-enabled", L"--sample-mode", L"-restir-di-validation", L"--seed-index", L"--di-reference-samples", L"--max-depth", L"--sky-luts"
+        L"--temporal", L"--spatial", L"--settled-frames", L"--restir-enabled", L"--sample-mode", L"-restir-di-validation", L"--seed-index", L"--di-reference-samples", L"--max-depth", L"--sky-luts", L"--fluid-instance", L"--fluid-ticks"
     };
     for (int index = 1; index < inArgCount; index++)
         validation_mode |= std::wstring_view(inArgv[index]) == L"--validate";
@@ -254,6 +254,20 @@ bool RenderValidation::ParseCommandLine(int inArgCount, wchar_t** inArgv, std::s
         {
             if (!sParseUint(value, 1, 65, mOptions.mMaxDepth)) { outError = "Max depth must be in [1, 65]"; mExitCode = 2; return false; }
         }
+        else if (option == L"--fluid-instance")
+        {
+            mOptions.mFluidInstance = sNarrowAscii(value);
+            if (mOptions.mFluidInstance.empty() || !std::all_of(mOptions.mFluidInstance.begin(), mOptions.mFluidInstance.end(), [](char inCharacter) { return inCharacter >= ' ' && inCharacter <= '~'; }))
+            {
+                outError = "Fluid instance must be a nonempty printable ASCII scene instance name";
+                mExitCode = 2;
+                return false;
+            }
+        }
+        else if (option == L"--fluid-ticks")
+        {
+            if (!sParseUint(value, 0, 64, mOptions.mFluidTicks)) { outError = "Fluid ticks must be in [0, 64]"; mExitCode = 2; return false; }
+        }
         else if (option == L"--di-reference-samples")
         {
             if (!sParseUint(value, 0, 64, mOptions.mDIReferenceSampleCount)) { outError = "DI reference sample count must be in [0, 64]"; mExitCode = 2; return false; }
@@ -269,6 +283,13 @@ bool RenderValidation::ParseCommandLine(int inArgCount, wchar_t** inArgv, std::s
     if (!(has_output && has_scene && has_width && has_height && has_settled_frames))
     {
         outError = "Validation requires output, scene, width, height, and settled-frames";
+        mExitCode = 2;
+        return false;
+    }
+
+    if (seen_options.contains(L"--fluid-instance") != seen_options.contains(L"--fluid-ticks"))
+    {
+        outError = "Fluid validation requires both --fluid-instance and --fluid-ticks";
         mExitCode = 2;
         return false;
     }
@@ -488,7 +509,9 @@ bool RenderValidation::CaptureFrame(ID3D12CommandQueue* inCommandQueue, ID3D12Re
             mExitCode = 4;
             return false;
         }
-        if ((mOptions.mCaptureSkyLuts && !WriteSkyLutCapture(inCommandQueue, outError)) || !WriteManifest(outError))
+        if ((mOptions.mCaptureSkyLuts && !WriteSkyLutCapture(inCommandQueue, outError)) ||
+            (!mOptions.mFluidInstance.empty() && !WriteFluidCapture(inCommandQueue, outError)) ||
+            !WriteManifest(outError))
         {
             mExitCode = 4;
             return false;
