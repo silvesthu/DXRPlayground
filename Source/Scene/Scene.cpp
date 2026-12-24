@@ -843,11 +843,11 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 		{
 			using Vector = glm::vec<3, Scalar, glm::defaultp>;
 			using Matrix = glm::mat<4, 4, Scalar, glm::defaultp>;
-			constexpr bool legacy_precision = std::is_same_v<Scalar, float>;
+			using LegacyPrecision = std::is_same<Scalar, float>;
 
 			auto read_number = [](const char* inValue, Scalar& out)
 				{
-					if constexpr (legacy_precision)
+					if constexpr (LegacyPrecision::value)
 						gFromString(inValue, out);
 					else if (inValue)
 						std::sscanf(inValue, "%lf", &out);
@@ -860,8 +860,8 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 						return value;
 
 					Vector parsed(inDefault);
-					constexpr const char* comma = legacy_precision ? "%f,%f,%f" : "%lf,%lf,%lf";
-					constexpr const char* space = legacy_precision ? "%f %f %f" : "%lf %lf %lf";
+					constexpr const char* comma = LegacyPrecision::value ? "%f,%f,%f" : "%lf,%lf,%lf";
+					constexpr const char* space = LegacyPrecision::value ? "%f %f %f" : "%lf %lf %lf";
 					int received = std::sscanf(inValue, comma, &parsed.x, &parsed.y, &parsed.z);
 					if (received != 3)
 					{
@@ -877,7 +877,7 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 					if (received == 1 && inAllowScalar)
 						return Vector(parsed.x);
 
-					if constexpr (legacy_precision)
+					if constexpr (LegacyPrecision::value)
 						gAssert(received == 3);
 					return received == 3 ? parsed : value;
 				};
@@ -887,11 +887,11 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 					Vector value(inDefault);
 					if (const char* value_attribute = inElement->Attribute("value"))
 					{
-						if constexpr (legacy_precision)
+						if constexpr (LegacyPrecision::value)
 							gAssert(inElement->Attribute("x") == nullptr);
-						if constexpr (legacy_precision)
+						if constexpr (LegacyPrecision::value)
 							gAssert(inElement->Attribute("y") == nullptr);
-						if constexpr (legacy_precision)
+						if constexpr (LegacyPrecision::value)
 							gAssert(inElement->Attribute("z") == nullptr);
 						return parse_vector(value_attribute, inDefault, true);
 					}
@@ -910,7 +910,7 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 				Matrix operation_matrix(1);
 				if (operation_name == "matrix")
 				{
-					if constexpr (legacy_precision)
+					if constexpr (LegacyPrecision::value)
 						gFromString(operation->Attribute("value"), operation_matrix);
 					else
 					{
@@ -930,12 +930,12 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 				{
 					const Vector axis = load_vector(operation, Scalar(0));
 					const char* angle_attribute = operation->Attribute("angle");
-					if constexpr (legacy_precision)
+					if constexpr (LegacyPrecision::value)
 						gAssert(angle_attribute != nullptr);
 					Scalar angle = 0;
 					read_number(angle_attribute, angle);
 
-					if constexpr (legacy_precision)
+					if constexpr (LegacyPrecision::value)
 						gAssert(glm::dot(axis, axis) > 0);
 					if (!(glm::dot(axis, axis) > 0))
 						continue;
@@ -945,9 +945,9 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 				{
 					const char* origin_attribute = operation->Attribute("origin");
 					const char* target_attribute = operation->Attribute("target");
-					if constexpr (legacy_precision)
+					if constexpr (LegacyPrecision::value)
 						gAssert(origin_attribute != nullptr);
-					if constexpr (legacy_precision)
+					if constexpr (LegacyPrecision::value)
 						gAssert(target_attribute != nullptr);
 					if (origin_attribute == nullptr || target_attribute == nullptr)
 						continue;
@@ -955,7 +955,7 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 					const Vector origin = parse_vector(origin_attribute, Scalar(0), false);
 					const Vector target = parse_vector(target_attribute, Scalar(0), false);
 					Vector direction = target - origin;
-					if constexpr (legacy_precision)
+					if constexpr (LegacyPrecision::value)
 						gAssert(glm::dot(direction, direction) > 0);
 					if (glm::dot(direction, direction) == 0)
 						continue;
@@ -971,7 +971,7 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 					}
 
 					Vector left = glm::cross(up, direction);
-					if constexpr (legacy_precision)
+					if constexpr (LegacyPrecision::value)
 						gAssert(glm::dot(left, left) > 0);
 					if (glm::dot(left, left) == 0)
 						continue;
@@ -982,13 +982,13 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 				}
 				else
 				{
-					if constexpr (legacy_precision)
+					if constexpr (LegacyPrecision::value)
 						gAssert(false);
 					continue;
 				}
 				matrix = operation_matrix * matrix;
 
-				if constexpr (!legacy_precision)
+				if constexpr (!LegacyPrecision::value)
 				{
 					if (outNativeNormal)
 					{
@@ -1031,7 +1031,7 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 				}
 			}
 
-			if constexpr (!legacy_precision)
+			if constexpr (!LegacyPrecision::value)
 				if (outNativeNormal)
 					*outNativeNormal = glm::mat3(normal_transform);
 			return matrix;
