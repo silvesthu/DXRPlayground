@@ -42,20 +42,42 @@ void TraceShadowRay(inout T ioQuery, inout RayDesc ioRay)
 }
 
 #include "Validation/DirectLightingReference.h"
+#include "Renderer/MitsubaTransport.h"
 
 void TraceRay(inout PixelContext ioPixelContext)
 {
 	USING_RESOURCE(RWTexture2D<float4>, ScreenColorUAV);
 	USING_RESOURCE(StructuredBuffer<Light>, RaytraceLightsSRV);
 	
+	bool mitsuba_sampling						= mConstants.mMitsubaSampling != 0 && ioPixelContext.mReservoirUse;
+	MitsubaPCG32 mitsuba_sampler				= (MitsubaPCG32)0;
+	float3 mitsuba_previous_position			= 0;
+	float4 mitsuba_probe						= 0;
+	float2 mitsuba_film							= 0;
+
 	uint random_state							= ioPixelContext.RandomSeed();
 
 	float2 screen_coords						= float2(ioPixelContext.mPixelIndex.xy);
 	float2 screen_size							= float2(ioPixelContext.mPixelTotal.xy);
 
 	// [TODO] Need proper reconstruction filter, see https://www.pbr-book.org/4ed/Sampling_and_Reconstruction/Image_Reconstruction
-	uint x = mConstants.mCurrentFrameIndex;
-	switch (GetOffsetMode())
+	if (mitsuba_sampling)
+	{
+		uint lane								= ioPixelContext.mPixelIndex.y * ioPixelContext.mPixelTotal.x + ioPixelContext.mPixelIndex.x;
+		mitsuba_sampler							= MitsubaPCG32::Generate(mConstants.mMitsubaBaseSeed + mConstants.mReSTIR.mValidationSeedIndex, lane);
+		if (mConstants.mMitsubaInspect == MitsubaInspect::Rng)
+		{
+			MitsubaPCG32 probe_sampler			= mitsuba_sampler;
+			uint x								= probe_sampler.NextUInt();
+			uint y								= probe_sampler.NextUInt();
+			RecordMitsuba(MitsubaInspect::Rng, 0, float4(x & 65535u, x >> 16, y & 65535u, y >> 16), mitsuba_probe);
+		}
+		float2 jitter							= mitsuba_sampler.Next2();
+		screen_coords							+= jitter;
+		mitsuba_film							= screen_coords * (1.0 / screen_size);
+		RecordMitsuba(MitsubaInspect::Jitter, 0, float4(jitter, mitsuba_film), mitsuba_probe);
+	}
+	else switch (GetOffsetMode())
 	{
 	case OffsetMode::HalfPixel:	screen_coords	+= 0.5; break;
 	case OffsetMode::Random:	screen_coords	+= float2(RandomFloat01(random_state), RandomFloat01(random_state)); break;
@@ -63,7 +85,7 @@ void TraceRay(inout PixelContext ioPixelContext)
 	default: break;
 	}
 
-	float2 ndc_xy								= ((screen_coords / screen_size) * 2.f - 1.f);							// [0,1] => [-1,1]
+	float2 ndc_xy								= ((mitsuba_sampling ? mitsuba_film : screen_coords / screen_size) * 2.f - 1.f);							// [0,1] => [-1,1]
 	ndc_xy.y									= -ndc_xy.y;															// Flip y
 	float4 point_on_near_plane					= mul(mConstants.mInverseProjectionMatrix, float4(ndc_xy, 0.0, 1.0));
 	float3 ray_direction_vs						= normalize(point_on_near_plane.xyz / point_on_near_plane.w);
@@ -75,6 +97,15 @@ void TraceRay(inout PixelContext ioPixelContext)
 	ray.Direction								= ray_direction_ws;
 	ray.TMin									= 1E-4;
 	ray.TMax									= 10000;
+	if (mitsuba_sampling)
+	{
+		float inverse_forward					= -1.0 / ray_direction_vs.z;
+		float near_t							= mConstants.mMitsubaNearClip * inverse_forward;
+		float far_t								= mConstants.mMitsubaFarClip * inverse_forward;
+		ray.Origin								= mad(ray.Direction, near_t, ray.Origin);
+		ray.TMin								= 0;
+		ray.TMax								= far_t - near_t;
+	}
 	Inspect::RayPrimary(ray);
 
 	PathContext path_context					= (PathContext)0;
@@ -93,9 +124,24 @@ void TraceRay(inout PixelContext ioPixelContext)
 		bool continue_bounce					= false;
 
 		// https://docs.microsoft.com/en-us/windows/win32/direct3d12/ray_flag
+		if (mitsuba_sampling)
+		{
+			uint depth							= path_context.mRecursionDepth;
+			RecordMitsuba(MitsubaInspect::RayOrigin, depth, float4(ray.Origin, ray.TMax), mitsuba_probe);
+			RecordMitsuba(MitsubaInspect::RayDirection, depth, float4(ray.Direction, 1), mitsuba_probe);
+			HitContext hit_context;
+			if (!MitsubaIntersection::Intersect(ray, hit_context))
+				break;
+			if (!MitsubaTransport::Scatter(hit_context, ray, path_context, mitsuba_previous_position, mitsuba_sampler, mitsuba_probe))
+				break;
+
+			path_context.mRecursionDepth++;
+			continue;
+		}
+
 		RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
 		TraceVisualRay(query, ray);
-		
+
 		if (ioPixelContext.mOutputDepth)
 		{
 			if (IsHit(query))
@@ -543,6 +589,12 @@ void TraceRay(inout PixelContext ioPixelContext)
 		USING_RESOURCE(RWTexture2D<uint4>, ScreenReservoirSpatialUAV);
 		if (mConstants.mCurrentFrameWeight != 0.0f)
 			ScreenReservoirSpatialUAV[ioPixelContext.mPixelIndex.xy] = reservoir_to_write.Pack();
+		return;
+	}
+
+	if (mitsuba_sampling && mConstants.mMitsubaInspect != MitsubaInspect::None)
+	{
+		ScreenColorUAV[ioPixelContext.mPixelIndex.xy] = mitsuba_probe;
 		return;
 	}
 

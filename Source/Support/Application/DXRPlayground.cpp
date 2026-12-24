@@ -81,6 +81,11 @@ int WinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, PSTR lpCmdLine
 	{
 		const auto& options = gRenderValidation.Options();
 		auto preset_iter = std::find_if(ScenePreset::sPresets.begin(), ScenePreset::sPresets.end(), [&options](const ScenePreset& inPreset) { return inPreset.mName == options.mScenePreset; });
+		if (preset_iter == ScenePreset::sPresets.end() && options.mMitsubaSampling && std::filesystem::path(options.mScenePreset).extension() == ".xml")
+		{
+			ScenePreset::sPresets.push_back(ScenePreset().Name(options.mScenePreset).Path(options.mScenePreset));
+			preset_iter = ScenePreset::sPresets.end() - 1;
+		}
 		if (preset_iter == ScenePreset::sPresets.end())
 		{
 			gRenderValidation.Fail(2, std::format("Validation scene preset was not found: {}", options.mScenePreset));
@@ -104,6 +109,12 @@ int WinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, PSTR lpCmdLine
 				path_error ? path_error.message() : "none",
 				exists_error ? exists_error.message() : "none");
 			gRenderValidation.Fail(3, message);
+			LocalFree(arguments);
+			return gRenderValidation.ExitCode();
+		}
+		if (options.mMitsubaSampling && !gRenderValidation.ConfigureMitsubaScene(source_path.string(), validation_error))
+		{
+			gRenderValidation.Fail(2, validation_error);
 			LocalFree(arguments);
 			return gRenderValidation.ExitCode();
 		}
@@ -294,6 +305,11 @@ int sStartup(WNDCLASSEX& wc, HWND& hwnd)
 			gRenderValidation.Fail(5, "Validation scene failed geometry or direct-reference prerequisites");
 			gHeadlessDone = true;
 		}
+		else if (options.mMitsubaSampling && (!scene_content.mCameraTransform || !gIsMitsubaCameraTransform(*scene_content.mCameraTransform)))
+		{
+			gRenderValidation.Fail(5, "Mitsuba 1 spp requires an imported rigid perspective camera transform");
+			gHeadlessDone = true;
+		}
 		else if (!options.mFluidInstance.empty() && !gFluid.ConfigureValidation(options.mFluidInstance, options.mFluidTicks))
 		{
 			gRenderValidation.Fail(5, std::format("Fluid validation instance is missing or is not a supported diffuse UV surface: {}", options.mFluidInstance));
@@ -319,6 +335,12 @@ int sStartup(WNDCLASSEX& wc, HWND& hwnd)
 			gRenderer.mSequenceFrameRecording = -1;
 			gRenderer.mSequenceDumpPNG = false;
 			gRenderer.mFrameResetRequested = true;
+			if (options.mMitsubaSampling)
+			{
+				gApplyMitsubaSettings(gRenderValidation.GetMitsubaSettings(), *scene_content.mCameraTransform, options.mScreenSize, options.mSeedIndex);
+				gConstants.mMitsubaInspect = options.mMitsubaInspect;
+				gConstants.mMitsubaInspectDepth = options.mMitsubaInspectDepth;
+			}
 			std::string source_path(ScenePreset::sCurrent().mPath);
 			gRenderValidation.SetSceneInfo(ScenePreset::sCurrent().mName, source_path, static_cast<uint>(scene_content.mInstanceDatas.size()), static_cast<uint>(scene_content.mLights.size()), gConstants.mRecursionDepthCountMax, gConstants.mEmissionBoost, dummy_fallback);
 		}

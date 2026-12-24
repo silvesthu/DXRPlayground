@@ -1,12 +1,17 @@
 #pragma once
 
 #include "Core/Common.h"
+#include "Scene/MitsubaSettings.h"
 
 struct RenderValidationOptions
 {
     bool mEnabled = false;
     bool mReSTIREnabled = false;
     bool mCaptureSkyLuts = false;
+    bool mMitsubaSampling = false;
+    bool mMitsubaInspectAll = false;
+    MitsubaInspect mMitsubaInspect = MitsubaInspect::None;
+    uint mMitsubaInspectDepth = 0;
     std::filesystem::path mOutputDirectory;
     std::string mScenePreset;
     std::string mFluidInstance;
@@ -27,6 +32,8 @@ class RenderValidation
 public:
     bool ParseCommandLine(int inArgCount, wchar_t** inArgv, std::string& outError);
     bool Begin(std::string& outError);
+    bool ConfigureMitsubaScene(const std::string& inPath, std::string& outError);
+    const MitsubaSettings& GetMitsubaSettings() const { return mMitsubaSettings; }
     void SetSceneInfo(std::string_view inPreset, std::string_view inSourcePath, uint inInstanceCount, uint inLightCount, uint inRecursionDepthMax, float inEmissionBoost, bool inDummyFallback);
     bool CaptureFrame(ID3D12CommandQueue* inCommandQueue, ID3D12Resource* inScreenColor, uint inFrameIndex, float inFrameWeight, std::string& outError);
 
@@ -52,6 +59,8 @@ private:
     void WriteFailure(std::string_view inMessage);
 
     RenderValidationOptions mOptions;
+    MitsubaSettings mMitsubaSettings;
+    uint mMitsubaNextLayer = 0;
     std::string mSceneSourcePath;
     uint mInstanceCount = 0;
     uint mLightCount = 0;

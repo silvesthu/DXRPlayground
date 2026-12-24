@@ -1,4 +1,5 @@
 #include "DefaultRendering.h"
+#include "MitsubaPreview.h"
 #include "Renderer.h"
 #include "Scene/Scene.h"
 #include "Support/File/Capture.h"
@@ -202,6 +203,8 @@ void DefaultRendering::Update()
 		}
 	}
 
+	gUpdateMitsubaPreview();
+
 	// Setup matrices
 	{
 		float horizontal_fov_radian				= gCameraSettings.mHorizontalFovDegree * glm::pi<float>() / 180.0f;
@@ -210,7 +213,9 @@ void DefaultRendering::Update()
 		float vertical_fov_radian				= glm::atan(vertical_tan) * 2.0f;
 
 		gConstants.mViewMatrix					= glm::lookAtRH(float3(gConstants.CameraPosition()), float3(gConstants.CameraPosition() + gConstants.CameraFront()), float3(gConstants.CameraUp()));
-		gConstants.mProjectionMatrix			= glm::perspectiveFovRH_ZO(vertical_fov_radian, (float)gConstants.mScreenWidth, (float)gConstants.mScreenHeight, 0.1f, 1000.0f);
+		gConstants.mProjectionMatrix			= glm::perspectiveFovRH_ZO(vertical_fov_radian, (float)gConstants.mScreenWidth, (float)gConstants.mScreenHeight,
+			gConstants.mMitsubaSampling ? gConstants.mMitsubaNearClip : 0.1f,
+			gConstants.mMitsubaSampling ? gConstants.mMitsubaFarClip : 1000.0f);
 		gConstants.mViewProjectionMatrix		= gConstants.mProjectionMatrix * gConstants.mViewMatrix;
 
 		gConstants.mInverseViewMatrix			= glm::inverse(gConstants.mViewMatrix);
@@ -229,11 +234,13 @@ void DefaultRendering::Render(ID3D12GraphicsCommandList4* command_list, ID3D12Re
 		if (ScenePreset::sPreviousIndex != ScenePreset::sCurrentIndex)
 		{
 			ScenePreset::sPreviousIndex = ScenePreset::sCurrentIndex;
+			gStopMitsubaPreview();
 			sLoadScene(true);
 		}
 		else if (gRenderer.mReloadScene)
 		{
 			gRenderer.mReloadScene = false;
+			gStopMitsubaPreview();
 			sLoadScene(false);
 		}
 	}
@@ -255,7 +262,10 @@ void DefaultRendering::Render(ID3D12GraphicsCommandList4* command_list, ID3D12Re
 		gFluid.ReloadShaders();
 	}
 
-	gFluid.Update();
+	if (gConstants.mMitsubaSampling == 0)
+		gFluid.Update();
+	else
+		gConstants.mFluidInstanceID = InvalidInstanceID;
 
 	// Update and Upload Constants
 	{
@@ -359,7 +369,8 @@ void DefaultRendering::Render(ID3D12GraphicsCommandList4* command_list, ID3D12Re
 	}
 
 	// Fluid
-	gFluid.Render(command_list);
+	if (gConstants.mMitsubaSampling == 0)
+		gFluid.Render(command_list);
 
 	// Texture Generator
 	{
@@ -443,7 +454,7 @@ void DefaultRendering::Render(ID3D12GraphicsCommandList4* command_list, ID3D12Re
 	}
 
 	// Test Hit Shader
-	if (gConfigs.mTestHitShader)
+	if (gConfigs.mTestHitShader && gConstants.mMitsubaSampling == 0)
 	{
 		GPU_TIMING_SCOPE("HitShader", command_list, &gStats.mGPUTimingMS.mHitShader);
 

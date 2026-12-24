@@ -1,6 +1,7 @@
 #include "GUI.h"
 #include "Core/Common.h"
 #include "Renderer/Renderer.h"
+#include "Renderer/MitsubaPreview.h"
 #include "Scene/Scene.h"
 #include "Support/File/Capture.h"
 #include "Features/Atmosphere/Atmosphere.h"
@@ -185,6 +186,34 @@ void gPrepareImGui()
 
 		if (CollapsingHeader("Sampling", ImGuiTreeNodeFlags_DefaultOpen))
 		{
+			static uint mitsuba_seed = 0;
+			static std::string mitsuba_error;
+			if (RadioButton("Legacy", !gMitsubaPreviewActive()))
+			{
+				gStopMitsubaPreview();
+				mitsuba_error.clear();
+			}
+			SameLine();
+			if (RadioButton("Mitsuba 1 spp", gMitsubaPreviewActive()) && !gMitsubaPreviewActive())
+			{
+				mitsuba_error.clear();
+				gStartMitsubaPreview(mitsuba_seed, mitsuba_error);
+			}
+			if (!mitsuba_error.empty())
+				TextWrapped("%s", mitsuba_error.c_str());
+			if (gMitsubaPreviewActive())
+			{
+				if (InputScalar("Seed", ImGuiDataType_U32, &mitsuba_seed))
+					gSetMitsubaPreviewSeed(mitsuba_seed);
+				const uint2 film = gMitsubaPreviewFilmSize();
+				const uint2 size = gRenderer.mScreenSize;
+				if (size == film)
+					Text("Box filter, XML film %u x %u", size.x, size.y);
+				else
+					Text("Box filter, %u x %u (XML film %u x %u)", size.x, size.y, film.x, film.y);
+			}
+
+			BeginDisabled(gMitsubaPreviewActive());
 			Text("Offset Mode");
 			for (int i = 0; i < static_cast<int>(OffsetMode::Count); i++)
 			{
@@ -202,10 +231,12 @@ void gPrepareImGui()
 			}
 
 			gRenderer.mRuntime.mReSTIR.ImGuiShowMenus();
+			EndDisabled();
 		}
 
 		if (CollapsingHeader("Accumulation", ImGuiTreeNodeFlags_DefaultOpen))
 		{
+			BeginDisabled(gMitsubaPreviewActive());
 			for (int i = 0; i < static_cast<int>(AccumulationMode::Count); i++)
 			{
 				const auto& name = nameof::nameof_enum(static_cast<AccumulationMode>(i));
@@ -233,10 +264,12 @@ void gPrepareImGui()
 
 			SliderInt("Recursion Depth Max", reinterpret_cast<int*>(&gConstants.mRecursionDepthCountMax), 1, 64);
 			SliderInt("Russian Roulette Depth", reinterpret_cast<int*>(&gConstants.mRussianRouletteDepth), 1, gConstants.mRecursionDepthCountMax);
+			EndDisabled();
 		}
 
 		if (CollapsingHeader("Camera"))
 		{
+			BeginDisabled(gMitsubaPreviewActive());
 			InputFloat3("Position", (float*)&gConstants.mCameraTransform[3]);
 			InputFloat3("Direction", (float*)&gConstants.mCameraTransform[2], "%.3f", ImGuiInputTextFlags_ReadOnly);
 			SliderFloat("Horz Fov", (float*)&gCameraSettings.mHorizontalFovDegree, 30.0f, 160.0f);
@@ -276,6 +309,7 @@ void gPrepareImGui()
 				gCameraSettings.ResetExposure();
 			SameLine();
 			Text("EV100 = %.2f", gConstants.mEV100);
+			EndDisabled();
 
 			Text("ToneMappingMode");
 			for (int i = 0; i < static_cast<int>(ToneMappingMode::Count); i++)
@@ -294,13 +328,17 @@ void gPrepareImGui()
 					RadioButton(ScenePreset::sPresets[i].mName.data(), &ScenePreset::sCurrentIndex, i);
 			}
 
+			BeginDisabled(gMitsubaPreviewActive());
 			InputFloat("Emission Boost", &gConstants.mEmissionBoost, 10000.0f, 100000.0f);
+			EndDisabled();
 			SliderFloat("Density Boost", &gConstants.mDensityBoost, 10.0f, 100.0f);
 		}
 
 		if (CollapsingHeader("Fluid"))
 		{
+			BeginDisabled(gMitsubaPreviewActive());
 			gFluid.ImGuiShowMenus();
+			EndDisabled();
 		}
 
 		if (CollapsingHeader("Atmosphere"))
@@ -414,6 +452,7 @@ void gPrepareImGui()
 			SliderInt("Accumulation Frame Index", &gConstants.mCurrentFrameIndex, 0, gRenderer.mFrameCount - 1);
 			EndDisabled();
 
+			BeginDisabled(gMitsubaPreviewActive());
 			if (Button("Record"))
 			{
 				gConstants.mSequenceEnabled = 1;
@@ -422,6 +461,7 @@ void gPrepareImGui()
 
 				gRenderer.mSequenceFrameRecording = 0;
 			}
+			EndDisabled();
 		}
 
 		if (CollapsingHeader("Display"))

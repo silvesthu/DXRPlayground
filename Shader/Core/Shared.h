@@ -444,6 +444,29 @@ enum class AccumulationMode : uint
 	Count,
 };
 
+enum class MitsubaInspect : uint
+{
+	None = 0,
+	Rng,
+	Jitter,
+	RayOrigin,
+	RayDirection,
+	HitPosition,
+	Normal,
+	Tangent,
+	LightSample,
+	LightDirection,
+	LightPdfs,
+	Direct,
+	BSDFSample,
+	BSDFDirection,
+	BSDFWeight,
+	RussianRoulette,
+	Throughput,
+
+	Count
+};
+
 enum class BSDF : uint
 {
 	Light = 0,
@@ -573,7 +596,9 @@ struct InstanceFlag
 
 	uint						mInstanceMask : 8				CONSTANT_DEFAULT(0xff);
 
-	uint						mPad : 21						CONSTANT_DEFAULT(0);
+	uint						mMitsubaShape : 2				CONSTANT_DEFAULT(0);
+	uint						mMitsubaTwoSided : 1			CONSTANT_DEFAULT(0);
+	uint						mPad : 18						CONSTANT_DEFAULT(0);
 };
 STATITC_ASSERT(sizeof(InstanceFlag) == sizeof(float) * 1);
 
@@ -857,13 +882,13 @@ struct Constants
 
 	OffsetMode					mOffsetMode						CONSTANT_DEFAULT(OffsetMode::HalfPixel);
 	SampleMode					mSampleMode						CONSTANT_DEFAULT(SampleMode::MIS);
-	uint						GENERATE_PAD_NAME				CONSTANT_DEFAULT(0);
-	uint						GENERATE_PAD_NAME				CONSTANT_DEFAULT(0);
+	uint						mMitsubaSampling				CONSTANT_DEFAULT(0); // 0 = Legacy, 1 = path, 2 = direct
+	uint						mMitsubaBaseSeed				CONSTANT_DEFAULT(0);
 
 	uint						mLightCount						CONSTANT_DEFAULT(0);
 	AccumulationMode			mAccumulationMode				CONSTANT_DEFAULT(AccumulationMode::Average);
-	uint						GENERATE_PAD_NAME				CONSTANT_DEFAULT(0);
-	uint						GENERATE_PAD_NAME				CONSTANT_DEFAULT(0);
+	float						mMitsubaNearClip				CONSTANT_DEFAULT(0.01f);
+	float						mMitsubaFarClip					CONSTANT_DEFAULT(10000.0f);
 
 	float4						mSunDirection					CONSTANT_DEFAULT(float4(1.0f, 0.0f, 0.0f, 0.0f));
 
@@ -874,8 +899,8 @@ struct Constants
 
 	uint						mRecursionDepthCountMax			CONSTANT_DEFAULT(1);
 	uint						mRussianRouletteDepth			CONSTANT_DEFAULT(1);
-	uint						GENERATE_PAD_NAME				CONSTANT_DEFAULT(0);
-	uint						GENERATE_PAD_NAME				CONSTANT_DEFAULT(0);
+	MitsubaInspect				mMitsubaInspect					CONSTANT_DEFAULT(MitsubaInspect::None);
+	uint						mMitsubaInspectDepth			CONSTANT_DEFAULT(0);
 
 	int							mCurrentFrameIndex				CONSTANT_DEFAULT(0);
 	float						mCurrentFrameWeight				CONSTANT_DEFAULT(1);

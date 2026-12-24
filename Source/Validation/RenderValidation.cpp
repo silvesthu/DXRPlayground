@@ -1,12 +1,41 @@
 #include "RenderValidation.h"
 #include "Renderer/Renderer.h"
 
+#include <bcrypt.h>
 #include <cmath>
+
+#pragma comment(lib, "bcrypt.lib")
 #include <cwchar>
 #include <iomanip>
 
 namespace
 {
+    std::string sHashFile(const std::filesystem::path& inPath)
+    {
+        std::ifstream input(inPath, std::ios::binary | std::ios::ate);
+        const auto size = input.tellg();
+        if (size < 0 || size > UINT32_MAX)
+            return {};
+        std::vector<unsigned char> bytes(static_cast<size_t>(size));
+        input.seekg(0);
+        if (!input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())))
+            return {};
+
+        BCRYPT_ALG_HANDLE sha256 = nullptr;
+        if (BCryptOpenAlgorithmProvider(&sha256, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0)
+            return {};
+        unsigned char hash[32];
+        const auto status = BCryptHash(sha256, nullptr, 0, bytes.data(), static_cast<ULONG>(bytes.size()), hash, sizeof(hash));
+        BCryptCloseAlgorithmProvider(sha256, 0);
+        if (status != 0)
+            return {};
+        std::string result;
+        result.reserve(sizeof(hash) * 2);
+        for (const auto byte : hash)
+            result += std::format("{:02x}", byte);
+        return result;
+    }
+
     bool sParseUint(const std::wstring& inText, uint inMin, uint inMax, uint& outValue)
     {
         try
@@ -126,10 +155,11 @@ void RenderValidation::WriteFailure(std::string_view inMessage)
 bool RenderValidation::ParseCommandLine(int inArgCount, wchar_t** inArgv, std::string& outError)
 {
     bool validation_mode = false;
-    const std::array<std::wstring_view, 17> validation_options =
+    const std::array<std::wstring_view, 21> validation_options =
     {
         L"--output", L"--scene", L"--width", L"--height", L"--initial",
-        L"--temporal", L"--spatial", L"--settled-frames", L"--restir-enabled", L"--sample-mode", L"-restir-di-validation", L"--seed-index", L"--di-reference-samples", L"--max-depth", L"--sky-luts", L"--fluid-instance", L"--fluid-ticks"
+        L"--temporal", L"--spatial", L"--settled-frames", L"--restir-enabled", L"--sample-mode", L"-restir-di-validation", L"--seed-index", L"--di-reference-samples", L"--max-depth", L"--sky-luts", L"--fluid-instance", L"--fluid-ticks",
+        L"--sampling", L"--mitsuba-inspect", L"--mitsuba-inspect-depth", L"--mitsuba-inspect-all"
     };
     for (int index = 1; index < inArgCount; index++)
         validation_mode |= std::wstring_view(inArgv[index]) == L"--validate";
@@ -174,6 +204,17 @@ bool RenderValidation::ParseCommandLine(int inArgCount, wchar_t** inArgv, std::s
         std::wstring_view argument = inArgv[index];
         if (argument == L"--validate" || argument == L"-headless")
             continue;
+        if (argument == L"--mitsuba-inspect-all")
+        {
+            if (!seen_options.insert(std::wstring(argument)).second)
+            {
+                outError = "Duplicate validation option: --mitsuba-inspect-all";
+                mExitCode = 2;
+                return false;
+            }
+            mOptions.mMitsubaInspectAll = true;
+            continue;
+        }
         if (!argument.starts_with(L"--"))
         {
             outError = "Unexpected validation argument";
@@ -234,8 +275,28 @@ bool RenderValidation::ParseCommandLine(int inArgCount, wchar_t** inArgv, std::s
         }
         else if (option == L"--settled-frames")
         {
-            has_settled_frames = sParseUint(value, 2, 4096, mOptions.mSettledFrameCount);
-            if (!has_settled_frames) { outError = "Settled frame count must be in [2, 4096]"; mExitCode = 2; return false; }
+            has_settled_frames = sParseUint(value, 1, 4096, mOptions.mSettledFrameCount);
+            if (!has_settled_frames) { outError = "Settled frame count must be in [1, 4096]"; mExitCode = 2; return false; }
+        }
+        else if (option == L"--sampling")
+        {
+            if (value != L"Legacy" && value != L"Mitsuba") { outError = "Sampling must be Legacy or Mitsuba"; mExitCode = 2; return false; }
+            mOptions.mMitsubaSampling = value == L"Mitsuba";
+        }
+        else if (option == L"--mitsuba-inspect")
+        {
+            const std::string name = sNarrowAscii(value);
+            bool found = false;
+            for (uint i = 0; i <= static_cast<uint>(MitsubaInspect::Throughput); ++i)
+            {
+                const auto layer = static_cast<MitsubaInspect>(i);
+                if (nameof::nameof_enum(layer) == name) { mOptions.mMitsubaInspect = layer; found = true; break; }
+            }
+            if (!found) { outError = "Unknown Mitsuba inspection layer: " + name; mExitCode = 2; return false; }
+        }
+        else if (option == L"--mitsuba-inspect-depth")
+        {
+            if (!sParseUint(value, 0, 64, mOptions.mMitsubaInspectDepth)) { outError = "Mitsuba inspection depth must be in [0, 64]"; mExitCode = 2; return false; }
         }
         else if (option == L"--restir-enabled")
         {
@@ -297,9 +358,25 @@ bool RenderValidation::ParseCommandLine(int inArgCount, wchar_t** inArgv, std::s
         }
     }
 
-    if (!(has_output && has_scene && has_width && has_height && has_settled_frames))
+    const bool inspection = seen_options.contains(L"--mitsuba-inspect") || seen_options.contains(L"--mitsuba-inspect-depth") || mOptions.mMitsubaInspectAll;
+    if (mOptions.mMitsubaSampling)
     {
-        outError = "Validation requires output, scene, width, height, and settled-frames";
+        if (!has_output || !has_scene || has_width != has_height || !seen_options.contains(L"--seed-index") ||
+            (has_settled_frames && mOptions.mSettledFrameCount != 1) || mOptions.mMaxDepth != 0 ||
+            mOptions.mReSTIREnabled || mOptions.mTemporalSampleCount != 0 || mOptions.mSpatialSampleCount != 0 ||
+            mOptions.mSampleMode != SampleMode::MIS || mOptions.mDIReferenceSampleCount != 0 ||
+            mOptions.mCaptureSkyLuts || !mOptions.mFluidInstance.empty() || mOptions.mInitialSampleCount != 1 ||
+            (mOptions.mMitsubaInspectAll && seen_options.contains(L"--mitsuba-inspect")))
+        {
+            outError = "Mitsuba validation requires output, scene and seed-index, paired dimensions if overridden, one frame, XML path depth, MIS without ReSTIR, and at most one inspection mode";
+            mExitCode = 2;
+            return false;
+        }
+        mOptions.mSettledFrameCount = 1;
+    }
+    else if (!(has_output && has_scene && has_width && has_height && has_settled_frames) || mOptions.mSettledFrameCount < 2 || inspection)
+    {
+        outError = "Legacy validation requires output, scene, width, height, and settled-frames in [2, 4096]. Mitsuba inspection requires --sampling Mitsuba";
         mExitCode = 2;
         return false;
     }
@@ -448,6 +525,20 @@ bool RenderValidation::WriteCapture(ID3D12CommandQueue* inCommandQueue, ID3D12Re
     return true;
 }
 
+bool RenderValidation::ConfigureMitsubaScene(const std::string& inPath, std::string& outError)
+{
+    if (!gReadMitsubaSettings(inPath, mMitsubaSettings, outError))
+        return false;
+    if (mOptions.mScreenSize.x == 0)
+        mOptions.mScreenSize = mMitsubaSettings.mFilmSize;
+    if (mOptions.mMitsubaInspectDepth >= mMitsubaSettings.mMaxDepth)
+    {
+        outError = "The Mitsuba inspection depth must be below the effective scene depth";
+        return false;
+    }
+    return true;
+}
+
 bool RenderValidation::WriteManifest(std::string& outError)
 {
     const char* sample_mode = sSampleModeName(mOptions.mSampleMode);
@@ -471,8 +562,55 @@ bool RenderValidation::WriteManifest(std::string& outError)
         << "  },\n"
         << "  \"width\": " << mOptions.mScreenSize.x << ",\n"
         << "  \"height\": " << mOptions.mScreenSize.y << ",\n"
-        << "  \"settledFrames\": " << mOptions.mSettledFrameCount << ",\n"
-        << "  \"effectiveConfig\": {\n"
+        << "  \"settledFrames\": " << mOptions.mSettledFrameCount << ",\n";
+    if (mOptions.mMitsubaSampling)
+    {
+        const auto& settings = mMitsubaSettings;
+        output << "  \"mitsuba\": {\n"
+            << "    \"integrator\": \"" << (settings.mIntegrator == 2 ? "direct" : "path") << "\",\n"
+            << "    \"sampler\": \"independent\", \"filter\": \"box\", \"sensor\": \"perspective\",\n"
+            << "    \"baseSeed\": " << settings.mBaseSeed << ", \"seed\": " << mOptions.mSeedIndex
+            << ", \"effectiveSeed\": " << settings.mBaseSeed + mOptions.mSeedIndex << ",\n"
+            << "    \"xmlSampleCount\": " << settings.mXmlSampleCount << ", \"sampleCount\": 1,\n"
+            << "    \"xmlWidth\": " << settings.mFilmSize.x << ", \"xmlHeight\": " << settings.mFilmSize.y << ",\n"
+            << "    \"maxDepth\": " << settings.mMaxDepth << ", \"rrDepth\": "
+            << (settings.mIntegrator == 2 ? "null" : std::to_string(settings.mRouletteDepth)) << ",\n"
+            << "    \"fov\": " << settings.mFov << ", \"fovAxis\": \"" << settings.mFovAxis
+            << "\", \"horizontalFov\": " << settings.HorizontalFov(mOptions.mScreenSize) << ",\n"
+            << "    \"nearClip\": " << settings.mNearClip << ", \"farClip\": " << settings.mFarClip << ",\n"
+            << "    \"inspectionDepth\": " << mOptions.mMitsubaInspectDepth
+            << ", \"inspection\": \"" << nameof::nameof_enum(mOptions.mMitsubaInspect) << "\",\n"
+            << "    \"inspectionLayers\": [";
+        if (mOptions.mMitsubaInspectAll)
+            for (uint i = 1; i <= static_cast<uint>(MitsubaInspect::Throughput); ++i)
+                output << (i > 1 ? ", " : "") << "\"" << nameof::nameof_enum(static_cast<MitsubaInspect>(i)) << "\"";
+        output << "],\n    \"sha256\": {";
+        wchar_t executable[32768];
+        const DWORD exe_size = GetModuleFileNameW(nullptr, executable, static_cast<DWORD>(std::size(executable)));
+        const std::filesystem::path exe_path = exe_size > 0 && exe_size < std::size(executable) ? executable : L"";
+        const std::pair<std::string_view, std::filesystem::path> sources[] = {
+            {"executable", exe_path},
+            {"sceneXml", mSceneSourcePath},
+            {"rayQuery", "Shader/Renderer/RayQuery.hpp"},
+            {"shared", "Shader/Core/Shared.h"},
+            {"sampling", "Shader/Renderer/MitsubaSampling.h"},
+            {"transport", "Shader/Renderer/MitsubaTransport.h"},
+            {"intersection", "Shader/Renderer/MitsubaIntersection.h"},
+            {"inspection", "Shader/Validation/MitsubaInspect.h"},
+        };
+        for (size_t i = 0; i < std::size(sources); ++i)
+        {
+            const auto& [name, path] = sources[i];
+            const auto hash = sHashFile(path);
+            output << (i ? ",\n      " : "\n      ") << "\"" << name << "\": ";
+            if (hash.empty())
+                output << "null";
+            else
+                output << "\"" << hash << "\"";
+        }
+        output << "\n    }\n  },\n";
+    }
+    output << "  \"effectiveConfig\": {\n"
         << "    \"restirEnabled\": " << (mOptions.mReSTIREnabled ? "true" : "false") << ",\n"
         << "    \"initialSamples\": " << mOptions.mInitialSampleCount << ",\n"
         << "    \"temporalSamples\": " << mOptions.mTemporalSampleCount << ",\n"
@@ -484,20 +622,26 @@ bool RenderValidation::WriteManifest(std::string& outError)
         << "    \"seedIndex\": " << mOptions.mSeedIndex << ",\n"
         << "    \"directReference\": " << (mOptions.mDIReferenceSampleCount > 0 ? "true" : "false") << ",\n"
         << "    \"diReferenceSamples\": " << mOptions.mDIReferenceSampleCount << ",\n"
-        << "    \"seedPolicy\": \"base=(x*1973+y*9277+frameIndex*26699)|1; nonzero seedIndex XORs seedIndex*0x9e3779b9; seedIndex=0 preserves base; fresh process starts frameIndex at 0\"\n"
+        << "    \"seedPolicy\": \"" << (mOptions.mMitsubaSampling
+            ? "Mitsuba independent PCG32, XML base seed plus explicit render seed and wavefront pixel index"
+            : "base=(x*1973+y*9277+frameIndex*26699)|1; nonzero seedIndex XORs seedIndex*0x9e3779b9; seedIndex=0 preserves base; fresh process starts frameIndex at 0") << "\"\n"
         << "  },\n"
         << "  \"output\": {\n"
         << "    \"format\": \"rgba32f\",\n"
         << "    \"channels\": [\"R\", \"G\", \"B\", \"A\"],\n"
         << "    \"endianness\": \"little\",\n"
         << "    \"rowOrder\": \"top-left-first\",\n"
-        << "    \"linear\": true,\n"
-        << "    \"colorStage\": \"ScreenColorTexture after Average accumulation and before composite/tonemap\",\n"
-        << "    \"preExposure\": 0.0001\n"
+        << "    \"linear\": " << (mOptions.mMitsubaInspect == MitsubaInspect::None ? "true" : "false") << ",\n"
+        << "    \"colorStage\": \""
+        << (mOptions.mMitsubaInspect == MitsubaInspect::None
+            ? "ScreenColorTexture after Average accumulation and before composite/tonemap"
+            : std::format("Mitsuba inspection {}", nameof::nameof_enum(mOptions.mMitsubaInspect))) << "\",\n"
+        << "    \"preExposure\": " << (mOptions.mMitsubaInspect == MitsubaInspect::None ? "0.0001" : "null") << "\n"
         << "  },\n"
         << "  \"captures\": {\n"
         << "    \"first\": {\"file\": \"first.rgba32f\", \"frameIndex\": " << mFirstCapture.mFrameIndex << ", \"accumulatedFrames\": " << mFirstCapture.mAccumulatedFrames << ", \"frameWeight\": " << mFirstCapture.mFrameWeight << ", \"nonFiniteValues\": " << mFirstCapture.mNonFiniteValueCount << "},\n"
-        << "    \"settled\": {\"file\": \"settled.rgba32f\", \"frameIndex\": " << mSettledCapture.mFrameIndex << ", \"accumulatedFrames\": " << mSettledCapture.mAccumulatedFrames << ", \"frameWeight\": " << mSettledCapture.mFrameWeight << ", \"nonFiniteValues\": " << mSettledCapture.mNonFiniteValueCount << "}\n"
+        << "    \"settled\": {\"file\": \"" << (mOptions.mMitsubaSampling ? "first.rgba32f" : "settled.rgba32f")
+        << "\", \"frameIndex\": " << mSettledCapture.mFrameIndex << ", \"accumulatedFrames\": " << mSettledCapture.mAccumulatedFrames << ", \"frameWeight\": " << mSettledCapture.mFrameWeight << ", \"nonFiniteValues\": " << mSettledCapture.mNonFiniteValueCount << "}\n"
         << "  }\n"
         << "}\n";
     if (!output)
@@ -512,6 +656,38 @@ bool RenderValidation::CaptureFrame(ID3D12CommandQueue* inCommandQueue, ID3D12Re
 {
     if (!mStarted || mComplete)
         return mComplete;
+
+    if (mOptions.mMitsubaSampling)
+    {
+        if (inFrameIndex != 0 || inFrameWeight != 1.0f)
+        {
+            outError = "Mitsuba capture did not render a single frame at sample index zero";
+            return false;
+        }
+        if (mMitsubaNextLayer == 0)
+        {
+            if (!WriteCapture(inCommandQueue, inScreenColor, "first.rgba32f", mFirstCapture, inFrameIndex, inFrameWeight, outError))
+                return false;
+            mSettledCapture = mFirstCapture;
+        }
+        else
+        {
+            CaptureInfo layer_info;
+            const auto layer = static_cast<MitsubaInspect>(mMitsubaNextLayer);
+            const auto name = std::format("mitsuba-{}.rgba32f", nameof::nameof_enum(layer));
+            if (!WriteCapture(inCommandQueue, inScreenColor, name, layer_info, inFrameIndex, inFrameWeight, outError))
+                return false;
+        }
+        if (mOptions.mMitsubaInspectAll && mMitsubaNextLayer < static_cast<uint>(MitsubaInspect::Throughput))
+        {
+            ++mMitsubaNextLayer;
+            gConstants.mMitsubaInspect = static_cast<MitsubaInspect>(mMitsubaNextLayer);
+            gRenderer.mFrameResetRequested = true;
+            return true;
+        }
+        mComplete = WriteManifest(outError);
+        return mComplete;
+    }
 
     if (inFrameIndex == 0 && !WriteCapture(inCommandQueue, inScreenColor, "first.rgba32f", mFirstCapture, inFrameIndex, inFrameWeight, outError))
     {

@@ -1554,6 +1554,8 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 
 		ioSceneContent.mInstanceInfos.push_back(instance_info);
 
+		instance_data.mFlags.mMitsubaShape = type == "rectangle" ? 1u : type == "cube" ? 2u : type == "sphere" ? 3u : 0u;
+		instance_data.mFlags.mMitsubaTwoSided = instance_data.mFlags.mTwoSided;
 		instance_data.mFlags.mNormal = has_normal;
 		instance_data.mFlags.mUV = has_uv;
 		instance_data.mTransform = matrix;
