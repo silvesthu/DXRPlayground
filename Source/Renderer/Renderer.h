@@ -17,6 +17,9 @@ struct Renderer
 		BRDFExplorer							mBRDFExplorer;
 
 		Shader									mRayQueryShader				= Shader().FileName("Shader/Renderer/RayQuery.hpp").CSName("RayQueryCS");
+		Shader									mMitsubaRayQueryShader		= Shader().FileName("Shader/Renderer/RayQuery.hpp").CSName("MitsubaRayQueryCS");
+		int										mRayQueryInstructionCount		= 0;
+		int										mMitsubaRayQueryInstructionCount	= 0;
 		Shader									mDepthShader				= Shader().FileName("Shader/Renderer/RayQuery.hpp").VSName("ScreenspaceTriangleVS").PSName("DepthPS").DepthWrite(true).DSVFormat(DXGI_FORMAT_D32_FLOAT);
 		Shader									mClearScreenShader			= Shader().FileName("Shader/Renderer/Composite.hpp").CSName("ClearScreenCS");
 		Shader									mClearDebugShader			= Shader().FileName("Shader/Renderer/Composite.hpp").CSName("ClearDebugCS");
@@ -76,6 +79,7 @@ struct Renderer
 		Buffer									mGPUVAAtCreateBuffer		= Buffer().Stride(sizeof(uint32_t)).ElementCount(1).UAVIndex(ViewDescriptorIndex::GPUVAAtCreateUAV).GPUVAAtCreate(true).Name("Renderer.GPUVAAtCreate");
 		Buffer									mSentinelBuffer;
 		std::span<Buffer>						mBuffers					= std::span<Buffer>(&mConstantsBuffer, &mSentinelBuffer);
+		Buffer									mMitsubaRSqrtTable			= Buffer().Stride(sizeof(uint)).ElementCount(4096).SRVIndex(ViewDescriptorIndex::MitsubaRSqrtTable).Name("Renderer.MitsubaRSqrt").UploadOnce(true);
 	};
 	Runtime mRuntime;
 

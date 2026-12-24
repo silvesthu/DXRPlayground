@@ -42,25 +42,30 @@ void TraceShadowRay(inout T ioQuery, inout RayDesc ioRay)
 }
 
 #include "Validation/DirectLightingReference.h"
+#if defined(ENTRY_POINT_MitsubaRayQueryCS)
 #include "Renderer/MitsubaTransport.h"
+#endif
 
 void TraceRay(inout PixelContext ioPixelContext)
 {
 	USING_RESOURCE(RWTexture2D<float4>, ScreenColorUAV);
 	USING_RESOURCE(StructuredBuffer<Light>, RaytraceLightsSRV);
 	
+#if defined(ENTRY_POINT_MitsubaRayQueryCS)
 	bool mitsuba_sampling						= mConstants.mMitsubaSampling != 0 && ioPixelContext.mReservoirUse;
 	MitsubaPCG32 mitsuba_sampler				= (MitsubaPCG32)0;
 	float3 mitsuba_previous_position			= 0;
 	float4 mitsuba_probe						= 0;
 	float2 mitsuba_film							= 0;
 
+#endif
 	uint random_state							= ioPixelContext.RandomSeed();
 
 	float2 screen_coords						= float2(ioPixelContext.mPixelIndex.xy);
 	float2 screen_size							= float2(ioPixelContext.mPixelTotal.xy);
 
 	// [TODO] Need proper reconstruction filter, see https://www.pbr-book.org/4ed/Sampling_and_Reconstruction/Image_Reconstruction
+#if defined(ENTRY_POINT_MitsubaRayQueryCS)
 	if (mitsuba_sampling)
 	{
 		uint lane								= ioPixelContext.mPixelIndex.y * ioPixelContext.mPixelTotal.x + ioPixelContext.mPixelIndex.x;
@@ -73,11 +78,14 @@ void TraceRay(inout PixelContext ioPixelContext)
 			RecordMitsuba(MitsubaInspect::Rng, 0, float4(x & 65535u, x >> 16, y & 65535u, y >> 16), mitsuba_probe);
 		}
 		float2 jitter							= mitsuba_sampler.Next2();
-		screen_coords							+= jitter;
-		mitsuba_film							= screen_coords * (1.0 / screen_size);
+		precise float2 screen_sample			= screen_coords + jitter;
+		precise float2 inverse_size				= float2(MitsubaSampling::Rcp(screen_size.x), MitsubaSampling::Rcp(screen_size.y));
+		mitsuba_film							= screen_sample * inverse_size;
 		RecordMitsuba(MitsubaInspect::Jitter, 0, float4(jitter, mitsuba_film), mitsuba_probe);
 	}
-	else switch (GetOffsetMode())
+	else
+#endif
+	switch (GetOffsetMode())
 	{
 	case OffsetMode::HalfPixel:	screen_coords	+= 0.5; break;
 	case OffsetMode::Random:	screen_coords	+= float2(RandomFloat01(random_state), RandomFloat01(random_state)); break;
@@ -85,27 +93,52 @@ void TraceRay(inout PixelContext ioPixelContext)
 	default: break;
 	}
 
-	float2 ndc_xy								= ((mitsuba_sampling ? mitsuba_film : screen_coords / screen_size) * 2.f - 1.f);							// [0,1] => [-1,1]
+#if defined(ENTRY_POINT_MitsubaRayQueryCS)
+	// [TODO] Use better offset on Origin and TMin
+	RayDesc ray;
+	ray.Origin									= mConstants.CameraPosition().xyz;
+	if (mitsuba_sampling)
+	{
+		float4 projection						= mConstants.mMitsubaSampleToCamera;
+		precise float3 near_point				= float3(mad(mitsuba_film.x, projection.x, projection.y),
+														 mad(mitsuba_film.y, projection.z, projection.w), 1.0f) * mConstants.mMitsubaSampleToCameraInvW;
+		precise float3 camera_direction			= MitsubaSampling::Normalize(near_point);
+		precise float3 direction				= mad(mConstants.CameraFront().xyz, camera_direction.z,
+													  mad(mConstants.CameraUp().xyz, camera_direction.y,
+														  mConstants.CameraLeft().xyz * camera_direction.x));
+		precise float inverse_forward			= MitsubaSampling::Rcp(camera_direction.z);
+		precise float near_t					= mConstants.mMitsubaNearClip * inverse_forward;
+		precise float far_t						= mConstants.mMitsubaFarClip * inverse_forward;
+		precise float3 origin					= ray.Origin + direction * near_t;
+		ray.Origin								= origin;
+		ray.Direction							= direction;
+		ray.TMin								= 0;
+		ray.TMax								= far_t - near_t;
+	}
+	else
+	{
+		float2 ndc_xy							= (screen_coords / screen_size) * 2.f - 1.f; // [0,1] => [-1,1]
+		ndc_xy.y								= -ndc_xy.y; // Flip y
+		float4 point_on_near_plane				= mul(mConstants.mInverseProjectionMatrix, float4(ndc_xy, 0.0, 1.0));
+		float3 ray_direction_vs					= normalize(point_on_near_plane.xyz / point_on_near_plane.w);
+		ray.Direction							= mul(mConstants.mInverseViewMatrix, float4(ray_direction_vs, 0.0)).xyz;
+		ray.TMin								= 1E-4;
+		ray.TMax								= 10000;
+	}
+#else
+	float2 ndc_xy								= ((screen_coords / screen_size) * 2.f - 1.f);							// [0,1] => [-1,1]
 	ndc_xy.y									= -ndc_xy.y;															// Flip y
 	float4 point_on_near_plane					= mul(mConstants.mInverseProjectionMatrix, float4(ndc_xy, 0.0, 1.0));
 	float3 ray_direction_vs						= normalize(point_on_near_plane.xyz / point_on_near_plane.w);
 	float3 ray_direction_ws						= mul(mConstants.mInverseViewMatrix, float4(ray_direction_vs, 0.0)).xyz;
 
-	// [TODO] Use btter offset on Origin and TMin
+	// [TODO] Use better offset on Origin and TMin
 	RayDesc ray;
 	ray.Origin									= mConstants.CameraPosition().xyz;
 	ray.Direction								= ray_direction_ws;
 	ray.TMin									= 1E-4;
 	ray.TMax									= 10000;
-	if (mitsuba_sampling)
-	{
-		float inverse_forward					= -1.0 / ray_direction_vs.z;
-		float near_t							= mConstants.mMitsubaNearClip * inverse_forward;
-		float far_t								= mConstants.mMitsubaFarClip * inverse_forward;
-		ray.Origin								= mad(ray.Direction, near_t, ray.Origin);
-		ray.TMin								= 0;
-		ray.TMax								= far_t - near_t;
-	}
+#endif
 	Inspect::RayPrimary(ray);
 
 	PathContext path_context					= (PathContext)0;
@@ -124,6 +157,7 @@ void TraceRay(inout PixelContext ioPixelContext)
 		bool continue_bounce					= false;
 
 		// https://docs.microsoft.com/en-us/windows/win32/direct3d12/ray_flag
+#if defined(ENTRY_POINT_MitsubaRayQueryCS)
 		if (mitsuba_sampling)
 		{
 			uint depth							= path_context.mRecursionDepth;
@@ -139,6 +173,7 @@ void TraceRay(inout PixelContext ioPixelContext)
 			continue;
 		}
 
+#endif
 		RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
 		TraceVisualRay(query, ray);
 
@@ -592,12 +627,14 @@ void TraceRay(inout PixelContext ioPixelContext)
 		return;
 	}
 
+#if defined(ENTRY_POINT_MitsubaRayQueryCS)
 	if (mitsuba_sampling && mConstants.mMitsubaInspect != MitsubaInspect::None)
 	{
 		ScreenColorUAV[ioPixelContext.mPixelIndex.xy] = mitsuba_probe;
 		return;
 	}
 
+#endif
 	// Accumulation
 	float3 screen_color_current					= path_context.mEmission;
 	float3 screen_color							= screen_color_current;
@@ -621,7 +658,11 @@ void TraceRay(inout PixelContext ioPixelContext)
 }
 
 [numthreads(8, 8, 1)]
+#if defined(ENTRY_POINT_MitsubaRayQueryCS)
+void MitsubaRayQueryCS(COMPUTE_SHADER_INPUT)
+#else
 void RayQueryCS(COMPUTE_SHADER_INPUT)
+#endif
 {
 	USING_RESOURCE(RWTexture2D<float4>, ScreenColorUAV);
 

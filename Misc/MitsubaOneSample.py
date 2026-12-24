@@ -7,21 +7,23 @@ Run from the checkout. Each output directory must be new.
   python Misc/MitsubaOneSample.py --scene VeachMIS --seed 19 --output .validation/ggx
 
 Append --exe build-cmake/Debug/DXRPlayground.exe for GPU capture. The default
---gate exact exits 1 on any bit difference, including signed zero. A depth-0
+--gate exact exits 1 on any bit difference, including signed zero, or if the
+native camera or depth-limited replay fails its bitwise self-check. A depth-0
 --gate samples checks both raw words and jitter/film on every pixel, then
 checks emitter, BSDF and roulette draws where both renderers reached a hit.
 Exit 0 means the chosen gate passed. Failed gates exit 1. A reference-only
-run checks the native replay and makes no DXR claim. The report locates the first
-observed difference outside a diagnostic band at the requested vertex.
+run checks the native replay and makes no DXR claim. The report counts the first
+bit difference per pixel and separately shows a diagnostic band.
 The band is exact for RNG and sample fields, otherwise 1e-5*(1+abs(reference)).
-The final image is always the full XML integrator. A nonzero depth selects
+The RGB reference is always the original mi.render output. A nonzero depth selects
 one vertex after replaying prior draws. The negative control --inject-jitter
 swaps just the captured jitter channels before analysis.
 
 Only the original perspective, RGB, independent, box-filter fixtures are tested.
 Use --full-frame to compare final RGB only at the original XML dimensions.
 The default 128x72 diagnostic inspects a single path vertex and the full image.
-comparison.png shows native, DXR, then 32x absolute linear error, all in sRGB.
+comparison.html shows the comparison.png triptych and bit-differences.png.
+The latter highlights every unequal pixel, even a signed-zero difference.
 Use --dxr <folder> to read an existing capture without re-rendering on GPU.
 The XML's path depth and roulette depth or direct sample counts are preserved.
 Both renderers use 1 spp without exposure fitting.
@@ -47,6 +49,16 @@ SCENES = {"CornellBox": SCENE, "VeachMIS": SCENE.parents[1] / "veach-mis/scene_g
 def mis(a, b):
     weight = a * a / (a * a + b * b)
     return dr.select(dr.isfinite(weight), weight, 0)
+
+
+def unequal_bits(a, b):
+    check(a.dtype == b.dtype == np.float32 and a.shape == b.shape, "Expected matching float32 data")
+    return a.view(np.uint32) != b.view(np.uint32)
+
+
+def replay_error(report, name, reference, replay):
+    report[name + "MaxAbs"] = float(abs(reference - replay).max())
+    report[name + "UnequalPixels"] = int(unequal_bits(reference, replay).any(axis=2).sum())
 
 
 def native(args, report):
@@ -96,8 +108,10 @@ def native(args, report):
         return np.array(value).T.reshape(h, w, 3)
 
     replay = rgb(weight * color)
-    report["cameraReplayMaxAbs"] = float(abs(image - replay).max())
-    check(np.array_equal(image, replay), "Explicit camera and native integrator differ from mi.render")
+    # The native render remains the image oracle even if a diagnostic replay
+    # diverges. Expose these separately, including differences in signed zero.
+    report["miRenderSha256"] = hashlib.sha256(image.tobytes()).hexdigest()
+    replay_error(report, "cameraReplay", image, replay)
     if args.full_frame:
         # Classify adjacent native primary rays by shape. This describes
         # silhouettes only, not shadow boundaries or later path decisions.
@@ -142,7 +156,9 @@ def native(args, report):
         f, p = bsdf.eval_pdf(ctx, si, si.to_local(ds.d), hit)
         bs, beta = bsdf.sample(ctx, si, lobe, direction, hit)
         mis_weight = mis(ds.pdf, p)
-        nee = dr.select(hit & (ds.pdf != 0), mis_weight * f * em, 0)
+        # Match direct.cpp and path.cpp separately, down to the RGB product
+        # order. The path integrator fuses each accumulation with throughput.
+        nee = dr.select(hit & (ds.pdf != 0), mis_weight * f * em if direct else f * em * mis_weight, 0)
         wo = si.to_world(bs.wo)
         next_ray = si.spawn_ray(wo)
         next_beta = throughput * beta
@@ -153,7 +169,7 @@ def native(args, report):
             roulette = depth + 1 >= 5
             if roulette:
                 alive &= draw < prob
-                next_beta = dr.select(alive, next_beta / prob, 0)
+                next_beta = dr.select(alive, next_beta * dr.rcp(prob), 0)
 
         if depth == 0:
             partial = emitter.eval(si, hit)
@@ -171,18 +187,20 @@ def native(args, report):
         e = second.emitter(scene, alive)
         light_hit = alive & (e != None)
         pdf = scene.pdf_emitter_direction(si, mi.DirectionSample3f(scene, second, si), light_hit)
-        indirect = dr.select(light_hit, next_beta * e.eval(second, light_hit) * mis(bs.pdf, pdf), 0)
-        partial += throughput * nee
-        partial += indirect
+        radiance = e.eval(second, light_hit)
+        if direct:
+            partial += nee
+            partial += dr.select(light_hit, next_beta * radiance * mis(bs.pdf, pdf), 0)
+        else:
+            partial = dr.fma(throughput, nee, partial)
+            partial = dr.select(light_hit, dr.fma(next_beta, radiance * mis(bs.pdf, pdf), partial), partial)
         if depth == args.depth:
             # Check the joint dimension assignment against a native integrator.
             target = image
             if not direct:
                 short = mi.load_dict(dict(type="path", max_depth=depth + 2))
                 target = np.array(mi.render(scene, spp=1, seed=args.seed, integrator=short))
-            residual = abs(rgb(weight * partial) - target)
-            report["prefixReplayMaxAbs"] = float(residual.max())
-            check(residual.max() < 1e-5, "Native prefix replay diverged. Check BSDF sample order.")
+            replay_error(report, "prefixReplay", target, rgb(weight * partial))
 
             # DXR records the emitter density before testing visibility.
             raw, _ = scene.sample_emitter_direction(si, uv, False, hit)
@@ -224,7 +242,7 @@ def render(args, folder, report):
     if not args.full_frame:
         cmd += ["--width", str(args.width), "--height", str(args.height),
                 "--mitsuba-inspect-all", "--mitsuba-inspect-depth", str(args.depth)]
-    subprocess.run(cmd, cwd=ROOT, check=True, timeout=240, creationflags=subprocess.CREATE_NO_WINDOW)
+    subprocess.run(cmd, cwd=ROOT, check=True, timeout=args.timeout, creationflags=subprocess.CREATE_NO_WINDOW)
     check(shader_hashes(ROOT) == sources and digest(exe) == report["executableSha256"], "Sources changed")
 
 
@@ -241,7 +259,7 @@ def capture(args, stages, report):
           and (m["width"], m["height"]) == (args.width, args.height)
           and config["seedIndex"] == args.seed and config["sampleMode"] == "MIS"
           and not config["restirEnabled"] and not config["directReference"]
-          and abs(config["emissionBoost"] * output["preExposure"] - 1) < 1e-5
+          and np.float32(config["emissionBoost"]) * np.float32(output["preExposure"]) == 1
           and output["format"] == "rgba32f" and output["channels"] == list("RGBA") and output["linear"]
           and output["endianness"] == "little" and output["rowOrder"] == "top-left-first"
           and first["frameIndex"] == 0 and first["accumulatedFrames"] == first["frameWeight"] == 1
@@ -254,7 +272,7 @@ def capture(args, stages, report):
     check(metadata["integrator"] == ("direct" if direct else "path")
           and config["accumulationMode"] == "Average" and config["recursionDepthMax"] == metadata["maxDepth"]
           and metadata["fovAxis"] == "x" and metadata["horizontalFov"] == (35 if direct else 45)
-          and np.isclose(metadata["nearClip"], .01) and metadata["farClip"] == 10000
+          and np.float32(metadata["nearClip"]) == np.float32(.01) and metadata["farClip"] == 10000
           and metadata["maxDepth"] == (2 if direct else 65) and (direct or metadata["rrDepth"] == 5)
           and metadata["sensor"] == "perspective" and metadata["filter"] == "box"
           and metadata["sampler"] == "independent" and metadata["effectiveSeed"] == args.seed
@@ -322,13 +340,14 @@ SAMPLES = {"Rng", "Jitter", "LightSample", "BSDFSample"}
 
 def compare(native, dxr):
     unmatched = np.ones(next(iter(dxr.values())).shape[:2], bool)
+    first_bit = unmatched.copy()
     records = {}
     failures = {}
     for name, value in dxr.items():
         ref = native[name]
         check(value.shape == ref.shape and np.isfinite(value).all() and np.isfinite(ref).all(), name)
         delta = abs(value.astype(np.float64) - ref)
-        bit_diff = value.view(np.uint32) != ref.view(np.uint32)
+        bit_diff = unequal_bits(value, ref)
         different = np.any(bit_diff, axis=2)
         outside = different if name in SAMPLES else np.any(delta > 1e-5 * (1 + abs(ref)), axis=2)
         if name == "RussianRoulette":
@@ -343,6 +362,8 @@ def compare(native, dxr):
                              maxAbsByChannel=delta.max((0, 1)).tolist(), firstOutsideBand=int(first.sum()), maxAbs=float(delta.max()),
                              rmse=float(np.sqrt(np.mean(delta**2))), worstXY=[int(x), int(y)],
                              native=ref[y, x].tolist(), dxr=value[y, x].tolist())
+        records[name]["firstUnequalPixels"] = int((first_bit & different).sum())
+        first_bit &= ~different
         if different.any():
             y, x = np.argwhere(different)[0]
             records[name]["firstBitDifference"] = dict(x=int(x), y=int(y), native=ref[y, x].tolist(), dxr=value[y, x].tolist())
@@ -375,6 +396,41 @@ def preview(out, expected, actual):
     # Left to right: native, candidate, and 32x absolute linear error.
     panel = np.concatenate((expected, actual, 32 * abs(expected - actual)), axis=1)
     mi.Bitmap(panel).convert(mi.Bitmap.PixelFormat.RGB, mi.Struct.Type.UInt8, True).write(str(out / "comparison.png"))
+    del panel
+
+    # A zero numerical error can still be a signed-zero mismatch. Give
+    # every unequal RGB bit pattern a visible color, including those pixels.
+    changed = unequal_bits(expected, actual).any(axis=2)
+    error = np.max(abs(expected.astype(np.float64) - actual), axis=2)
+    gain = np.clip(error * (2**22), 0, 1)
+    heat = np.full(expected.shape, (13, 20, 30), dtype=np.uint8)
+    heat[changed] = (255, 71, 54)
+    heat[..., 1][changed] += (177 * gain[changed]).astype(np.uint8)
+    heat[changed & (error == 0)] = (180, 124, 255)
+    mi.Bitmap(heat).write(str(out / "bit-differences.png"))
+    (out / "comparison.html").write_text(f"""<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Mitsuba 1 spp comparison</title>
+<style>
+body {{background:#121b25;color:#edf6ff;font:16px/1.5 system-ui;margin:3vw auto;max-width:1400px;padding:0 2vw}}
+img {{display:block;width:100%;image-rendering:pixelated}}
+h1,h2 {{font-weight:600;margin-bottom:0}}
+p {{margin-top:.3em}}
+i {{display:inline-block;width:.95em;height:.95em;margin:0 .4em 0 1em;vertical-align:-.1em;border:1px solid #798998}}
+a {{color:#9dd9ff}}
+</style>
+<h1>Mitsuba and DXR at 1 spp</h1>
+<p>From left to right, the native render, DXR, and 32× absolute linear RGB error.</p>
+<img src="comparison.png" alt="Native render, DXR and 32× error">
+<h2>{int(changed.sum()):,} of {changed.size:,} pixels differ in raw RGB</h2>
+<p><i style="background:#0d141e"></i>Bit exact
+<i style="background:#b47cff"></i>Signed zero only
+<i style="width:4em;background:linear-gradient(to right,#ff4736,#fff836)"></i>
+Largest channel error, from above zero to 2⁻²² or larger (4,194,304× gain)</p>
+<a href="bit-differences.png"><img src="bit-differences.png" alt="Raw RGB mismatch map"></a>
+<p><a href="report.json">Open the numerical report</a></p>
+""", encoding="utf-8")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -388,9 +444,12 @@ if __name__ == "__main__":
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--dxr", type=Path, help="Read an existing capture. Recorded executable hashes are not rechecked.")
     source.add_argument("--exe", type=Path, help="Launch the built renderer and compare all stages.")
+    parser.add_argument("--timeout", type=int, default=600, help="Renderer process timeout in seconds with --exe (default 600).")
     parser.add_argument("--inject-jitter", action="store_true", help="Negative control. Swap captured film draws in memory.")
     parser.add_argument("--gate", choices=["exact", "samples"], default="exact")
     args = parser.parse_args()
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
     if args.gate == "samples" and (args.full_frame or args.depth or not (args.exe or args.dxr)):
         parser.error("--gate samples requires --exe or --dxr with stage inspection at depth zero")
     if args.full_frame and (args.width or args.height or args.depth or args.inject_jitter):
@@ -409,6 +468,9 @@ if __name__ == "__main__":
     check(mi.__version__ == "3.8.0" and dr.__version__ == "1.3.1", "Expected Mitsuba 3.8.0 and Dr.Jit 1.3.1")
     report = dict(inspectionDepth=args.depth, scriptSha256=digest(Path(__file__)))
     stages = native(args, report)
+    report["nativeSelfCheckBitExact"] = not (report["cameraReplayUnequalPixels"]
+                                             or report.get("prefixReplayUnequalPixels", 0))
+    print("Native self-check bit exact", report["nativeSelfCheckBitExact"])
     check(all(np.isfinite(v).all() for v in stages.values()), "Invalid native stages")
     args.output.mkdir(exist_ok=False, parents=True)
     np.savez(args.output / "native.npz", **stages)
@@ -433,17 +495,22 @@ if __name__ == "__main__":
             exact_draws = all(not records[name]["unequalPixels"] for name in SAMPLES & records.keys())
             report["positionOnlyVisibilityReplay"] = visibility_replay(args, stages, dxr)
             report["samplingBitExact"] = exact_draws and not records.get("RussianRoulette", {}).get("unequalByChannel", [0])[0]
+        report["miRenderBitExact"] = not records["None"]["unequalPixels"]
         report["bitExact"] = not any(m["unequalPixels"] for m in records.values())
         report["firstBitDifference"] = next((name for name, m in records.items() if m["unequalPixels"]), None)
         report["firstOutsideBand"] = next((name for name, m in records.items() if m["firstOutsideBand"]), None)
         if not args.full_frame and args.depth == 0:
             report["sampleGate"] = sample_gate(stages, dxr, records)
-        passed = report["bitExact"] if args.gate == "exact" else report["sampleGate"]["passed"]
+        passed = (report["bitExact"] and report["nativeSelfCheckBitExact"] if args.gate == "exact"
+                  else report["sampleGate"]["passed"])
         report["gate"] = dict(name=args.gate, passed=passed)
-        print("Gate", args.gate, "PASS" if passed else "FAIL", "| All bits exact", report["bitExact"])
+        print("Gate", args.gate, "PASS" if passed else "FAIL", "| All bits exact", report["bitExact"],
+              "| mi.render RGB exact", report["miRenderBitExact"])
         preview(args.output, stages["None"], dxr["None"])
         for name, m in records.items():
-            print(f"{name:20} unequal {m['unequalPixels']:6} outside {m['outsideBand']:6} first {m['firstOutsideBand']:6} max {m['maxAbs']:.8g}")
+            print(f"{name:20} unequal {m['unequalPixels']:6} first-bit {m['firstUnequalPixels']:6} outside {m['outsideBand']:6} first {m['firstOutsideBand']:6} max {m['maxAbs']:.8g}")
     save(args.output / "report.json", report)
-    if (args.exe or args.dxr) and not passed:
+    if not (args.exe or args.dxr):
+        passed = report["nativeSelfCheckBitExact"]
+    if not passed:
         raise SystemExit(1)

@@ -29,6 +29,7 @@ if (-not (Test-Path -LiteralPath $dxc)) { throw "DXC executable missing: $dxc" }
 
 $shaders = [ordered]@{
     RayQueryCS = 'Shader\Renderer\RayQuery.hpp'
+    MitsubaRayQueryCS = 'Shader\Renderer\RayQuery.hpp'
     ReservoirInitializeCS = 'Shader\Renderer\RayQuery.hpp'
     ReservoirTemporalCS = 'Shader\Renderer\RayQuery.hpp'
     ReservoirSpatialCS = 'Shader\Renderer\RayQuery.hpp'

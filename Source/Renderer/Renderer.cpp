@@ -1,4 +1,7 @@
 #include "Renderer.h"
+
+#include <bit>
+#include <xmmintrin.h>
 #include "Support/GUI/GUI.h"
 #include "Features/Atmosphere/Atmosphere.h"
 #include "Features/Cloud/Cloud.h"
@@ -26,6 +29,28 @@ void Renderer::Finalize()
 
 void Renderer::Render(ID3D12GraphicsCommandList4* inCommandList)
 {
+	if (gConstants.mMitsubaSampling && !mRuntime.mMitsubaRSqrtTable.mResource)
+	{
+		// Dr.Jit LLVM starts normalization with the host CPU's packed RSQRT estimate.
+		// The ten leading mantissa bits and exponent parity select its normal-input bucket.
+		auto& table = mRuntime.mMitsubaRSqrtTable;
+		table.Initialize();
+		auto* estimates = static_cast<uint*>(table.mUploadPointer[0]);
+		const uint reciprocal_offset = table.mElementCount / 2;
+		for (uint i = 0; i < reciprocal_offset; ++i)
+		{
+			const uint bits = ((127u + (i >> 10)) << 23) | ((i & 1023u) << 13);
+			const float seed = _mm_cvtss_f32(_mm_rsqrt_ps(_mm_set1_ps(std::bit_cast<float>(bits))));
+			estimates[i] = std::bit_cast<uint>(seed);
+
+			// Embree's packet intersector refines an AVX reciprocal estimate.
+			const uint reciprocal_bits = (127u << 23) | (i << 12);
+			const float reciprocal_seed = _mm_cvtss_f32(_mm_rcp_ps(_mm_set1_ps(std::bit_cast<float>(reciprocal_bits))));
+			estimates[reciprocal_offset + i] = std::bit_cast<uint>(reciprocal_seed);
+		}
+		table.UpdateGPU(inCommandList);
+	}
+
 	mRuntime.mBRDFExplorer.mBRDFSliceTexture.UpdateGPU(inCommandList);
 	for (auto&& texture : mRuntime.mTextures)
 		texture.UpdateGPU(inCommandList);
@@ -91,6 +116,8 @@ void Renderer::FinalizeScreenSizeTextures()
 void Renderer::InitializeShaders()
 {
 	mCompiler.CompileShader(mRuntime.mRayQueryShader);
+	if (mRuntime.mMitsubaRayQueryShader.mData.mPipelineState)
+		mCompiler.CompileShader(mRuntime.mMitsubaRayQueryShader);
 	mRuntime.mReSTIR.CompileShaders();
 	mCompiler.CompileShader(mRuntime.mDepthShader);
 	mCompiler.CompileShader(mRuntime.mClearScreenShader);

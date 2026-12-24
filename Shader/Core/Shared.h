@@ -246,6 +246,9 @@ enum class ViewDescriptorIndex : uint
 	FluidDisplaySRV,
 	FluidInspectUAV,
 
+	MitsubaRSqrtTable,
+	MitsubaVertexNormalsSRV,
+
 	Count,
 
 	SceneAutoIndex = Count,		// Indices started from this are allocated incrementally by Scene
@@ -891,6 +894,13 @@ struct Constants
 	float						mMitsubaFarClip					CONSTANT_DEFAULT(10000.0f);
 
 	float4						mSunDirection					CONSTANT_DEFAULT(float4(1.0f, 0.0f, 0.0f, 0.0f));
+
+	float4						mMitsubaSampleToCamera		CONSTANT_DEFAULT(float4(0, 0, 0, 0));
+	// Keep scalar fields in the same constant-buffer register.
+	float						mMitsubaSampleToCameraInvW	CONSTANT_DEFAULT(0.01f);
+	uint						GENERATE_PAD_NAME			CONSTANT_DEFAULT(0);
+	uint						GENERATE_PAD_NAME			CONSTANT_DEFAULT(0);
+	uint						GENERATE_PAD_NAME			CONSTANT_DEFAULT(0);
 
 	VisualizeMode				mVisualizeMode					CONSTANT_DEFAULT(VisualizeMode::None);
 	int							mDebugInstanceID				CONSTANT_DEFAULT(-1);

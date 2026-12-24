@@ -316,6 +316,14 @@ void gApplyMitsubaSettings(const MitsubaSettings& inSettings, const glm::mat4& i
 	gConstants.mSequenceEnabled = 0;
 	gConstants.mCameraTransform = inCamera;
 	gCameraSettings.mHorizontalFovDegree = inSettings.HorizontalFov(inSize);
+
+	// Invert Mitsuba's full-frame perspective_projection scale and translation.
+	const float aspect = static_cast<float>(inSize.x) / static_cast<float>(inSize.y);
+	const float inverse_aspect = 1.0f / aspect;
+	const float tangent = std::tan(glm::radians(gCameraSettings.mHorizontalFovDegree * 0.5f));
+	gConstants.mMitsubaSampleToCamera = float4(-2.0f * tangent, tangent, (-2.0f * inverse_aspect) * tangent, inverse_aspect * tangent);
+	const float homogeneous_w = 1.0f / inSettings.mNearClip;
+	gConstants.mMitsubaSampleToCameraInvW = 1.0f / homogeneous_w;
 	// ScreenColorTexture stores pre-exposed radiance.
 	gConstants.mEmissionBoost = 10000.0f;
 }

@@ -589,7 +589,8 @@ ComPtr<IDxcBlob> Renderer::Compiler::Compile(const std::string_view& inFilename,
 		}
 		gValidate(operation_result->GetResult(&blob_output));
 
-		if (std::string_view("RayQueryCS") == inEntryPoint)
+		const bool mitsuba_ray_query = inEntryPoint == "MitsubaRayQueryCS";
+		if (inEntryPoint == "RayQueryCS" || mitsuba_ray_query)
 		{
 			DxcBuffer dxc_buffer{ .Ptr = blob_output->GetBufferPointer(), .Size = blob_output->GetBufferSize(), .Encoding = DXC_CP_ACP };
 			ComPtr<ID3D12ShaderReflection> shader_reflection;
@@ -601,7 +602,9 @@ ComPtr<IDxcBlob> Renderer::Compiler::Compile(const std::string_view& inFilename,
 
 			D3D12_SHADER_DESC shader_desc;
 			shader_reflection->GetDesc(&shader_desc);
-			gStats.mInstructionCount.mRayQuery = shader_desc.InstructionCount;
+			auto& renderer = gRenderer.mRuntime;
+			auto& instruction_count = mitsuba_ray_query ? renderer.mMitsubaRayQueryInstructionCount : renderer.mRayQueryInstructionCount;
+			instruction_count = shader_desc.InstructionCount;
 
 			if (gRenderer.mDumpRayQuery)
 			{
@@ -612,7 +615,7 @@ ComPtr<IDxcBlob> Renderer::Compiler::Compile(const std::string_view& inFilename,
 				std::string_view shader_disassembled((char*)blob_disassembled_utf8->GetBufferPointer(), blob_disassembled_utf8->GetBufferSize());
 
 				std::filesystem::path path = gEnsureDumpDirectoryExists();
-				path += "RayQueryCS.txt";
+				path += std::string(inEntryPoint) + ".txt";
 				std::ofstream stream(path);
 				stream << shader_string;
 				stream << "\n";

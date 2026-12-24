@@ -48,85 +48,145 @@ struct MitsubaPCG32
 	uint64_t mIncrement;
 };
 
+namespace MitsubaIntersection
+{
+	float3 WorldVertex(float4x4 inTransform, float3 inPosition);
+}
+
 namespace MitsubaSampling
 {
 	// Dr.Jit's single-precision epsilon is 2^-24.
 	static const float kRayEpsilon				= 1500.0 / 16777216.0;
 	static const float kShadowEpsilon			= 10.0 * kRayEpsilon;
 
+	// Dr.Jit's LLVM backend refines the host AVX reciprocal-square-root estimate.
+	float RSqrt(float inValue)
+	{
+		USING_RESOURCE(StructuredBuffer<uint>, MitsubaRSqrtTable);
+		uint bits						= asuint(inValue);
+		int exponent					= int(bits >> 23) - 127;
+		if (bits >= 0x7f800000u || bits < 0x00800000u)
+			return rsqrt(inValue);
+
+		uint index						= (uint(exponent & 1) << 10) | ((bits >> 13) & 1023u);
+		precise float estimate			= asfloat(MitsubaRSqrtTable[index] - uint((exponent >> 1) * 0x800000));
+		precise float product			= inValue * estimate;
+		return (0.5f * estimate) * mad(-product, estimate, 3.0f);
+	}
+
+	float Rcp(float inValue)
+	{
+		float estimate					= rcp(inValue);
+		if (!isfinite(estimate) || estimate == 0.0f)
+			return estimate;
+		return mad(estimate, mad(-estimate, inValue, 1.0f), estimate);
+	}
+
+	float Div(float inNumerator, float inDenominator)
+	{
+		precise float inverse			= Rcp(inDenominator);
+		precise float quotient			= inNumerator * inverse;
+		if (!isfinite(quotient) || quotient == 0.0f)
+			return inNumerator / inDenominator;
+		return mad(inverse, mad(-quotient, inDenominator, inNumerator), quotient);
+	}
+
+	float Sqrt(float inValue)
+	{
+		uint bits						= asuint(inValue);
+		if (bits >= 0x7f800000u || bits < 0x00800000u)
+			return sqrt(inValue);
+
+		// Work in [1, 4) so the Newton residual remains normal at every scale.
+		int exponent					= int(bits >> 23) - 127;
+		float normal					= asfloat((bits & 0x7fffffu) | (uint(127 + (exponent & 1)) << 23));
+		precise float estimate			= sqrt(normal);
+		float corrected					= mad(0.5f * rcp(estimate), mad(-estimate, estimate, normal), estimate);
+		return corrected * asfloat(uint(127 + (exponent >> 1)) << 23);
+	}
+
+	float Dot(float3 inA, float3 inB)
+	{
+		return mad(inA.z, inB.z, mad(inA.y, inB.y, inA.x * inB.x));
+	}
+
+	float3 Cross(float3 inA, float3 inB)
+	{
+		return mad(inA.yzx, inB.zxy, -(inA.zxy * inB.yzx));
+	}
+
+	float3 Normalize(float3 inValue)
+	{
+		return inValue * RSqrt(Dot(inValue, inValue));
+	}
+
+
 	float3x3 CoordinateSystem(float3 inNormal)
 	{
-		float sign								= asfloat(asuint(1.0f) | (asuint(inNormal.z) & 0x80000000u));
-		float a									= -1.0 / (sign + inNormal.z);
-		float b									= inNormal.x * inNormal.y * a;
-		float3 tangent							= float3(1.0 + sign * inNormal.x * inNormal.x * a, sign * b, -sign * inNormal.x);
-		float3 bitangent						= float3(b, sign + inNormal.y * inNormal.y * a, -inNormal.y);
+		float sign						= asfloat(asuint(1.0f) | (asuint(inNormal.z) & 0x80000000u));
+		precise float a					= -Rcp(sign + inNormal.z);
+		// Preserve the rounded x*y and x*x products used by Dr.Jit.
+		precise float xy				= inNormal.x * inNormal.y;
+		precise float xx				= max(inNormal.x * inNormal.x, 0.0f);
+		precise float b					= asfloat(asuint(abs(xy) * a) ^ (asuint(xy) & 0x80000000u));
+		precise float tangent_x			= 1.0f + sign * (xx * a);
+		float3 tangent					= float3(tangent_x, sign * b, -sign * inNormal.x);
+		float3 bitangent				= float3(b, mad(inNormal.y, inNormal.y * a, sign), -inNormal.y);
 		return float3x3(tangent, bitangent, inNormal);
 	}
 
 	float3 FrameToWorld(float3x3 inFrame, float3 inDirection)
 	{
-		return mul(inDirection, inFrame);
+		return mad(inDirection.z, inFrame[2], mad(inDirection.y, inFrame[1], inDirection.x * inFrame[0]));
 	}
 
 	float3 FrameToLocal(float3x3 inFrame, float3 inDirection)
 	{
-		return mul(inFrame, inDirection);
+		return float3(Dot(inFrame[0], inDirection), Dot(inFrame[1], inDirection), Dot(inFrame[2], inDirection));
 	}
 
 	float3x3 ShadingFrame(HitContext inHit)
 	{
-		float3 normal							= inHit.mVertexNormalWS;
-		float3 tangent_os						= 0;
-		switch (inHit.mInstanceData.mFlags.mMitsubaShape)
+		float3 normal					= inHit.mVertexNormalWS;
+		uint shape						= inHit.mInstanceData.mFlags.mMitsubaShape;
+		if (shape == 1 || shape == 2)
 		{
-		case 1: tangent_os						= float3(1, 0, 0); break;
-		case 2:
-			// Mitsuba's cube has a separate [0,1]^2 UV chart on each face.
-			if (inHit.mVertexNormalOS.y < -0.5) tangent_os = float3(0, 0, 1);
-			else if (inHit.mVertexNormalOS.y > 0.5) tangent_os = float3(-1, 0, 0);
-			else if (inHit.mVertexNormalOS.z < -0.5) tangent_os = float3(0, -1, 0);
-			else tangent_os = float3(0, 1, 0);
-			break;
-		case 3: tangent_os						= float3(-inHit.mVertexNormalOS.y, inHit.mVertexNormalOS.x, 0); break;
-		default:
-			if (inHit.mInstanceData.mFlags.mUV)
+			USING_RESOURCE(StructuredBuffer<float3>, MitsubaVertexNormalsSRV);
+			uint face					= 5; // Rectangle +Z.
+			if (shape == 2)
 			{
-				float2 uv1						= inHit.mVertexUVs[1] - inHit.mVertexUVs[0];
-				float2 uv2						= inHit.mVertexUVs[2] - inHit.mVertexUVs[0];
-				float determinant				= uv1.x * uv2.y - uv1.y * uv2.x;
-				if (determinant != 0)
-					tangent_os					= ((inHit.mVertexPositions[1] - inHit.mVertexPositions[0]) * uv2.y -
-													(inHit.mVertexPositions[2] - inHit.mVertexPositions[0]) * uv1.y) / determinant;
+				float3 normal_os		= inHit.mVertexNormalOS;
+				uint axis				= abs(normal_os.x) > 0.5f ? 0 : (abs(normal_os.y) > 0.5f ? 1 : 2);
+				face					= axis * 2 + uint(normal_os[axis] > 0);
 			}
-			break;
+			precise float3 vertex		= MitsubaVertexNormalsSRV[inHit.mInstanceID * 6 + face];
+			precise float3 b			= inHit.mBarycentrics;
+			normal						= Normalize(mad(vertex, b.z, mad(vertex, b.y, vertex * b.x)));
 		}
-
-		float3 tangent							= mul((float3x3)inHit.mInstanceData.mTransform, tangent_os);
-		if (all(tangent == 0))
-			return CoordinateSystem(normal);
-		tangent									= normalize(tangent - normal * dot(normal, tangent));
-		return float3x3(tangent, cross(normal, tangent), normal);
-	}
-
-	float3 CosineHemisphere(float2 inSample)
-	{
-		float2 p								= 2.0 * inSample - 1.0;
-		if (all(p == 0))
-			return float3(0, 0, 1);
-		bool swap_axes							= abs(p.x) < abs(p.y);
-		float r									= swap_axes ? p.y : p.x;
-		float phi								= (MATH_PI / 4.0) * (swap_axes ? p.x : p.y) / r;
-		if (swap_axes)
-			phi									= (MATH_PI / 2.0) - phi;
-		float2 disk								= r * float2(cos(phi), sin(phi));
-		return float3(disk, SafeSqrt(1.0 - dot(disk, disk)));
-	}
-
-	float3 OffsetPosition(float3 inPosition, float3 inNormal, float3 inDirection)
-	{
-		float magnitude							= (1.0 + MaxComponent(abs(inPosition))) * kRayEpsilon;
-		float side								= dot(inNormal, inDirection) < 0.0 ? -1.0 : 1.0;
-		return mad(magnitude * side, inNormal, inPosition);
+		float3 dp_du					= CoordinateSystem(normal)[0];
+		if (shape == 3)
+		{
+			float3 local				= inHit.mVertexPositionOS;
+			float3 tangent_os			= float3(-local.y, local.x, 0);
+			float3x3 to_world			= (float3x3)inHit.mInstanceData.mTransform;
+			precise float3 tangent_ws	= float3(Dot(to_world[0], tangent_os), Dot(to_world[1], tangent_os), Dot(to_world[2], tangent_os));
+			dp_du						= tangent_ws * (2.0f * MATH_PI);
+		}
+		else if (shape == 1 || shape == 2 || inHit.mInstanceData.mFlags.mUV)
+		{
+			float4x4 transform			= inHit.mInstanceData.mTransform;
+			float3 p0					= MitsubaIntersection::WorldVertex(transform, inHit.mVertexPositions[0]);
+			float3 p1					= MitsubaIntersection::WorldVertex(transform, inHit.mVertexPositions[1]);
+			float3 p2					= MitsubaIntersection::WorldVertex(transform, inHit.mVertexPositions[2]);
+			precise float3 dp0			= p1 - p0;
+			precise float3 dp1			= p2 - p0;
+			precise float2 duv0			= inHit.mVertexUVs[1] - inHit.mVertexUVs[0];
+			precise float2 duv1			= inHit.mVertexUVs[2] - inHit.mVertexUVs[0];
+			precise float det			= mad(duv0.x, duv1.y, -(duv0.y * duv1.x));
+			if (det != 0)
+				dp_du					= mad(duv1.y, dp0, -(duv0.y * dp1)) * Rcp(det);
+		}
+		float3 tangent					= all(dp_du == 0) ? CoordinateSystem(normal)[0] : Normalize(mad(normal, -Dot(normal, dp_du), dp_du));
+		return float3x3(tangent, Cross(normal, tangent), normal);
 	}
 }

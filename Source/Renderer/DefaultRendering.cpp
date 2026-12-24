@@ -344,6 +344,7 @@ void DefaultRendering::Render(ID3D12GraphicsCommandList4* command_list, ID3D12Re
 	{
 		GPU_TIMING_SCOPE("Renderer", command_list, &gStats.mGPUTimingMS.mRenderer);
 
+		gScene.PrepareMitsubaVertexNormals(command_list);
 		gRenderer.Render(command_list);
 	}
 
@@ -447,7 +448,13 @@ void DefaultRendering::Render(ID3D12GraphicsCommandList4* command_list, ID3D12Re
 	{
 		GPU_TIMING_SCOPE("RayQuery", command_list, &gStats.mGPUTimingMS.mRayQuery);
 
-		gRenderer.Setup(gRenderer.mRuntime.mRayQueryShader);
+		auto& renderer = gRenderer.mRuntime;
+		const bool mitsuba = gConstants.mMitsubaSampling != 0;
+		auto& shader = mitsuba ? renderer.mMitsubaRayQueryShader : renderer.mRayQueryShader;
+		if (mitsuba && !shader.mData.mPipelineState && !gRenderer.mCompiler.CompileShader(shader))
+			throw std::runtime_error("Unable to compile the Mitsuba ray query shader.");
+		gStats.mInstructionCount.mRayQuery = mitsuba ? renderer.mMitsubaRayQueryInstructionCount : renderer.mRayQueryInstructionCount;
+		gRenderer.Setup(shader);
 		command_list->Dispatch(gAlignUpDiv(gRenderer.mScreenSize.x, 8u), gAlignUpDiv(gRenderer.mScreenSize.y, 8u), 1);
 
 		gBarrierUAV(command_list, nullptr);

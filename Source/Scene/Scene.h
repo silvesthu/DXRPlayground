@@ -171,6 +171,7 @@ struct SceneContent
 
 	std::vector<InstanceInfo>					mInstanceInfos;
 	std::vector<InstanceData>					mInstanceDatas;
+	std::vector<glm::mat3>					mMitsubaNormalTransforms;
 
 	struct InstanceAnimation
 	{
@@ -271,6 +272,7 @@ public:
 	void Unload();
 
 	void UpdateGPU(ID3D12GraphicsCommandList4* inCommandList);
+	void PrepareMitsubaVertexNormals(ID3D12GraphicsCommandList4* inCommandList);
 	void Render(ID3D12GraphicsCommandList4* inCommandList);
 
 	const SceneContent& GetSceneContent() const					{ return mSceneContent; }
@@ -326,6 +328,7 @@ private:
 
 		ComPtr<ID3D12Resource>				mInstanceDatas;
 		ComPtr<ID3D12Resource>				mLights;
+		Buffer								mMitsubaVertexNormals;
 
 		// LSS
 		ComPtr<ID3D12Resource>				mLSSVertices;

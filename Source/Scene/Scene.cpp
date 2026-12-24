@@ -839,20 +839,34 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 			return str;
 		};
 
-	static auto load_transform = [](tinyxml2::XMLElement* inTransform)
+	static auto load_transform = []<typename Scalar = float>(tinyxml2::XMLElement* inTransform, glm::mat3* outNativeNormal = nullptr)
 		{
-			auto parse_vector = [](const char* inValue, float inDefault, bool inAllowScalar)
+			using Vector = glm::vec<3, Scalar, glm::defaultp>;
+			using Matrix = glm::mat<4, 4, Scalar, glm::defaultp>;
+			constexpr bool legacy_precision = std::is_same_v<Scalar, float>;
+
+			auto read_number = [](const char* inValue, Scalar& out)
 				{
-					glm::vec3 value(inDefault);
+					if constexpr (legacy_precision)
+						gFromString(inValue, out);
+					else if (inValue)
+						std::sscanf(inValue, "%lf", &out);
+				};
+
+			auto parse_vector = [](const char* inValue, Scalar inDefault, bool inAllowScalar)
+				{
+					Vector value(inDefault);
 					if (inValue == nullptr)
 						return value;
 
-					glm::vec3 parsed(inDefault);
-					int received = std::sscanf(inValue, "%f,%f,%f", &parsed.x, &parsed.y, &parsed.z);
+					Vector parsed(inDefault);
+					constexpr const char* comma = legacy_precision ? "%f,%f,%f" : "%lf,%lf,%lf";
+					constexpr const char* space = legacy_precision ? "%f %f %f" : "%lf %lf %lf";
+					int received = std::sscanf(inValue, comma, &parsed.x, &parsed.y, &parsed.z);
 					if (received != 3)
 					{
-						glm::vec3 whitespace_parsed(inDefault);
-						int whitespace_received = std::sscanf(inValue, "%f %f %f", &whitespace_parsed.x, &whitespace_parsed.y, &whitespace_parsed.z);
+						Vector whitespace_parsed(inDefault);
+						int whitespace_received = std::sscanf(inValue, space, &whitespace_parsed.x, &whitespace_parsed.y, &whitespace_parsed.z);
 						if (whitespace_received > received)
 						{
 							received = whitespace_received;
@@ -861,95 +875,165 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 					}
 
 					if (received == 1 && inAllowScalar)
-						return glm::vec3(parsed.x);
+						return Vector(parsed.x);
 
-					gAssert(received == 3);
+					if constexpr (legacy_precision)
+						gAssert(received == 3);
 					return received == 3 ? parsed : value;
 				};
 
-			auto load_vector = [&parse_vector](tinyxml2::XMLElement* inElement, float inDefault)
+			auto load_vector = [&parse_vector, &read_number](tinyxml2::XMLElement* inElement, Scalar inDefault)
 				{
-					glm::vec3 value(inDefault);
+					Vector value(inDefault);
 					if (const char* value_attribute = inElement->Attribute("value"))
 					{
-						gAssert(inElement->Attribute("x") == nullptr);
-						gAssert(inElement->Attribute("y") == nullptr);
-						gAssert(inElement->Attribute("z") == nullptr);
-
+						if constexpr (legacy_precision)
+							gAssert(inElement->Attribute("x") == nullptr);
+						if constexpr (legacy_precision)
+							gAssert(inElement->Attribute("y") == nullptr);
+						if constexpr (legacy_precision)
+							gAssert(inElement->Attribute("z") == nullptr);
 						return parse_vector(value_attribute, inDefault, true);
 					}
 
-					gFromString(inElement->Attribute("x"), value.x);
-					gFromString(inElement->Attribute("y"), value.y);
-					gFromString(inElement->Attribute("z"), value.z);
+					read_number(inElement->Attribute("x"), value.x);
+					read_number(inElement->Attribute("y"), value.y);
+					read_number(inElement->Attribute("z"), value.z);
 					return value;
 				};
 
-			glm::mat4x4 matrix = glm::mat4x4(1.0f);
+			Matrix matrix(1);
+			glm::dmat3 normal_transform(1);
 			for (tinyxml2::XMLElement* operation = inTransform->FirstChildElement(); operation != nullptr; operation = operation->NextSiblingElement())
 			{
 				std::string_view operation_name = operation->Name();
+				Matrix operation_matrix(1);
 				if (operation_name == "matrix")
 				{
-					glm::mat4x4 operation_matrix = glm::mat4x4(1.0f);
-					gFromString(operation->Attribute("value"), operation_matrix);
-					matrix = operation_matrix * matrix;
+					if constexpr (legacy_precision)
+						gFromString(operation->Attribute("value"), operation_matrix);
+					else
+					{
+						std::istringstream values(operation->Attribute("value") ? operation->Attribute("value") : "");
+						for (int row = 0; row < 4; ++row)
+							for (int column = 0; column < 4; ++column)
+								values >> operation_matrix[column][row];
+						if (!values)
+							continue;
+					}
 				}
 				else if (operation_name == "scale")
-					matrix = glm::scale(glm::mat4x4(1.0f), load_vector(operation, 1.0f)) * matrix;
+					operation_matrix = glm::scale(Matrix(1), load_vector(operation, Scalar(1)));
 				else if (operation_name == "translate")
-					matrix = glm::translate(glm::mat4x4(1.0f), load_vector(operation, 0.0f)) * matrix;
+					operation_matrix = glm::translate(Matrix(1), load_vector(operation, Scalar(0)));
 				else if (operation_name == "rotate")
 				{
-					glm::vec3 axis = load_vector(operation, 0.0f);
+					const Vector axis = load_vector(operation, Scalar(0));
 					const char* angle_attribute = operation->Attribute("angle");
-					gAssert(angle_attribute != nullptr);
-					float angle = 0.0f;
-					gFromString(angle_attribute, angle);
+					if constexpr (legacy_precision)
+						gAssert(angle_attribute != nullptr);
+					Scalar angle = 0;
+					read_number(angle_attribute, angle);
 
-					gAssert(glm::dot(axis, axis) > 0.0f);
-					if (glm::dot(axis, axis) > 0.0f)
-						matrix = glm::rotate(glm::mat4x4(1.0f), glm::radians(angle), axis) * matrix;
+					if constexpr (legacy_precision)
+						gAssert(glm::dot(axis, axis) > 0);
+					if (!(glm::dot(axis, axis) > 0))
+						continue;
+					operation_matrix = glm::rotate(Matrix(1), glm::radians(angle), axis);
 				}
 				else if (operation_name == "lookat")
 				{
 					const char* origin_attribute = operation->Attribute("origin");
 					const char* target_attribute = operation->Attribute("target");
-					gAssert(origin_attribute != nullptr);
-					gAssert(target_attribute != nullptr);
+					if constexpr (legacy_precision)
+						gAssert(origin_attribute != nullptr);
+					if constexpr (legacy_precision)
+						gAssert(target_attribute != nullptr);
 					if (origin_attribute == nullptr || target_attribute == nullptr)
 						continue;
 
-					glm::vec3 origin = parse_vector(origin_attribute, 0.0f, false);
-					glm::vec3 target = parse_vector(target_attribute, 0.0f, false);
-					glm::vec3 direction = target - origin;
-					gAssert(glm::dot(direction, direction) > 0.0f);
-					if (glm::dot(direction, direction) == 0.0f)
+					const Vector origin = parse_vector(origin_attribute, Scalar(0), false);
+					const Vector target = parse_vector(target_attribute, Scalar(0), false);
+					Vector direction = target - origin;
+					if constexpr (legacy_precision)
+						gAssert(glm::dot(direction, direction) > 0);
+					if (glm::dot(direction, direction) == 0)
 						continue;
 					direction = glm::normalize(direction);
 
-					glm::vec3 up = parse_vector(operation->Attribute("up"), 0.0f, false);
-					if (glm::dot(up, up) == 0.0f)
+					Vector up = parse_vector(operation->Attribute("up"), Scalar(0), false);
+					if (glm::dot(up, up) == 0)
 					{
-						float sign = direction.z >= 0.0f ? 1.0f : -1.0f;
-						float a = -1.0f / (sign + direction.z);
-						float b = direction.x * direction.y * a;
-						up = glm::vec3(1.0f + sign * direction.x * direction.x * a, sign * b, -sign * direction.x);
+						const Scalar sign = direction.z >= 0 ? Scalar(1) : Scalar(-1);
+						const Scalar a = -Scalar(1) / (sign + direction.z);
+						const Scalar b = direction.x * direction.y * a;
+						up = Vector(Scalar(1) + sign * direction.x * direction.x * a, sign * b, -sign * direction.x);
 					}
 
-					glm::vec3 left = glm::cross(up, direction);
-					gAssert(glm::dot(left, left) > 0.0f);
-					if (glm::dot(left, left) == 0.0f)
+					Vector left = glm::cross(up, direction);
+					if constexpr (legacy_precision)
+						gAssert(glm::dot(left, left) > 0);
+					if (glm::dot(left, left) == 0)
 						continue;
 					left = glm::normalize(left);
-					glm::vec3 corrected_up = glm::cross(direction, left);
-					glm::mat4x4 operation_matrix(glm::vec4(left, 0.0f), glm::vec4(corrected_up, 0.0f), glm::vec4(direction, 0.0f), glm::vec4(origin, 1.0f));
-					matrix = operation_matrix * matrix;
+					const Vector corrected_up = glm::cross(direction, left);
+					using Column = typename Matrix::col_type;
+					operation_matrix = Matrix(Column(left, 0), Column(corrected_up, 0), Column(direction, 0), Column(origin, 1));
 				}
 				else
-					gAssert(false);
+				{
+					if constexpr (legacy_precision)
+						gAssert(false);
+					continue;
+				}
+				matrix = operation_matrix * matrix;
+
+				if constexpr (!legacy_precision)
+				{
+					if (outNativeNormal)
+					{
+						glm::dmat3 operation_normal(operation_matrix);
+						if (operation_name == "matrix")
+						{
+							const auto cross = [](const glm::dvec3& a, const glm::dvec3& b)
+							{
+								return glm::dvec3(std::fma(a.y, b.z, -a.z * b.y),
+									std::fma(a.z, b.x, -a.x * b.z), std::fma(a.x, b.y, -a.y * b.x));
+							};
+							const glm::dvec3 x(operation_matrix[0]), y(operation_matrix[1]), z(operation_matrix[2]);
+							const glm::dvec3 cx = cross(y, z);
+							const double determinant = std::fma(x.z, cx.z, std::fma(x.y, cx.y, x.x * cx.x));
+							if (determinant == 0.0 || !std::isfinite(determinant))
+								continue;
+							const double inverse_determinant = 1.0 / determinant;
+							operation_normal = glm::dmat3(cx * inverse_determinant,
+								cross(z, x) * inverse_determinant, cross(x, y) * inverse_determinant);
+						}
+						else if (operation_name == "scale")
+						{
+							const glm::dvec3 scale(operation_matrix[0][0], operation_matrix[1][1], operation_matrix[2][2]);
+							if (scale.x == 0.0 || scale.y == 0.0 || scale.z == 0.0)
+								continue;
+							operation_normal[0][0] = 1.0 / scale.x;
+							operation_normal[1][1] = 1.0 / scale.y;
+							operation_normal[2][2] = 1.0 / scale.z;
+						}
+
+						// The XML parser composes double transforms, including their
+						// inverse transpose, from a positive-zero identity.
+						glm::dmat3 composed(0);
+						for (int column = 0; column < 3; ++column)
+							for (int row = 0; row < 3; ++row)
+								for (int k = 0; k < 3; ++k)
+									composed[column][row] = std::fma(operation_normal[k][row], normal_transform[column][k], composed[column][row]);
+						normal_transform = composed;
+					}
+				}
 			}
 
+			if constexpr (!legacy_precision)
+				if (outNativeNormal)
+					*outNativeNormal = glm::mat3(normal_transform);
 			return matrix;
 		};
 
@@ -1391,12 +1475,15 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 
 		// Transform
 		glm::mat4x4 matrix(1.0f);
+		glm::mat3 mitsuba_normal_transform(1.0f);
 		{
 			if (tinyxml2::XMLElement* transform = shape->FirstChildElement("transform"))
 			{
 				std::string_view transform_name = transform->Attribute("name");
 				gAssert(transform_name == "to_world");
 				matrix = load_transform(transform);
+				if (type == "rectangle" || type == "cube")
+					load_transform.operator()<double>(transform, &mitsuba_normal_transform);
 			}
 			else if (tinyxml2::XMLElement* center_element = shape->FirstChildElement("point"))
 			{
@@ -1556,6 +1643,11 @@ bool Scene::LoadMitsuba(const std::string& inFilename, SceneContent& ioSceneCont
 
 		instance_data.mFlags.mMitsubaShape = type == "rectangle" ? 1u : type == "cube" ? 2u : type == "sphere" ? 3u : 0u;
 		instance_data.mFlags.mMitsubaTwoSided = instance_data.mFlags.mTwoSided;
+		if (type == "rectangle" || type == "cube")
+		{
+			ioSceneContent.mMitsubaNormalTransforms.resize(ioSceneContent.mInstanceDatas.size() + 1, glm::mat3(1));
+			ioSceneContent.mMitsubaNormalTransforms.back() = mitsuba_normal_transform;
+		}
 		instance_data.mFlags.mNormal = has_normal;
 		instance_data.mFlags.mUV = has_uv;
 		instance_data.mTransform = matrix;
@@ -1932,8 +2024,46 @@ void Scene::Unload()
 	mNextViewDescriptorIndex = 0;
 }
 
+void Scene::PrepareMitsubaVertexNormals(ID3D12GraphicsCommandList4* inCommandList)
+{
+	auto& buffer = mRuntime.mMitsubaVertexNormals;
+	if (gConstants.mMitsubaSampling == 0 || buffer.mResource || mSceneContent.mInstanceDatas.empty())
+		return;
+
+	const uint instance_count = static_cast<uint>(mSceneContent.mInstanceDatas.size());
+	buffer.Stride(sizeof(float3)).ElementCount(instance_count * 6).SRVIndex(ViewDescriptorIndex::MitsubaVertexNormalsSRV)
+		.Name("Scene.MitsubaVertexNormals").UploadOnce(true).Initialize();
+	auto* normals = static_cast<float3*>(buffer.mUploadPointer[0]);
+	std::fill_n(normals, buffer.mElementCount, float3(0));
+
+	for (uint i = 0; i < instance_count; ++i)
+	{
+		const uint shape = mSceneContent.mInstanceDatas[i].mFlags.mMitsubaShape;
+		if (shape != 1 && shape != 2)
+			continue;
+
+		const auto& inverse_transpose = mSceneContent.mMitsubaNormalTransforms[i];
+		for (uint face = shape == 1 ? 5 : 0; face < 6; ++face)
+		{
+			float3 axis(0);
+			axis[face >> 1] = face & 1 ? 1.0f : -1.0f;
+			float3 world;
+			for (uint component = 0; component < 3; ++component)
+				world[component] = std::fma(inverse_transpose[2][component], axis.z,
+					std::fma(inverse_transpose[1][component], axis.y, inverse_transpose[0][component] * axis.x));
+
+			// Mitsuba constructs these vertex normals with scalar normalization.
+			const float squared = (world.z * world.z + world.y * world.y) + world.x * world.x;
+			const float inverse_length = 1.0f / std::sqrt(squared);
+			normals[i * 6 + face] = world * inverse_length;
+		}
+	}
+	buffer.UpdateGPU(inCommandList);
+}
+
 void Scene::UpdateGPU(ID3D12GraphicsCommandList4* inCommandList)
 {
+	mRuntime.mMitsubaVertexNormals = {};
 	for (auto&& instance_info : mSceneContent.mInstanceInfos)
 	{
 		instance_info.mCluster.mMeshletBuffer.UpdateGPU(inCommandList);
