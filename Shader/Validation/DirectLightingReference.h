@@ -31,3 +31,16 @@ float3 EstimateDirectLightingReference(HitContext inHitContext, PathContext inPa
 	}
 	return estimate / float(inSampleCount);
 }
+
+void AccumulateDirectLightingReference(HitContext inHitContext, PixelContext inPixelContext, inout PathContext ioPathContext)
+{
+	if (inPixelContext.mReservoirUse &&
+		ioPathContext.mRecursionDepth == 0 &&
+		ioPathContext.mRecursionDepth < mConstants.mRecursionDepthCountMax &&
+		ioPathContext.mMediumInstanceID == InvalidInstanceID &&
+		!inHitContext.DiracDeltaDistribution())
+	{
+		float3 direct_emission					= EstimateDirectLightingReference(inHitContext, ioPathContext, ioPathContext.mRandomState, mConstants.mReSTIR.mDirectReferenceSampleCount);
+		ioPathContext.mEmission					+= ioPathContext.mThroughput * direct_emission;
+	}
+}

@@ -19,10 +19,10 @@ void ReservoirInitializeCS(COMPUTE_SHADER_INPUT)
 	uint2 output_dimensions;
 	ScreenColorUAV.GetDimensions(output_dimensions.x, output_dimensions.y);
 
-	PixelContext pixel_context = (PixelContext)0;
-	pixel_context.mPixelIndex = inDispatchThreadID.xyz;
-	pixel_context.mPixelTotal = uint3(output_dimensions.xy, 1);
-	pixel_context.mReservoirInitialize = true;
+	PixelContext pixel_context					= (PixelContext)0;
+	pixel_context.mPixelIndex					= inDispatchThreadID.xyz;
+	pixel_context.mPixelTotal					= uint3(output_dimensions.xy, 1);
+	pixel_context.mReservoirInitialize			= true;
 
 	Inspect::Initialize(pixel_context);
 	ShaderPrint::Initialize(pixel_context);
@@ -40,10 +40,10 @@ void ReservoirTemporalCS(COMPUTE_SHADER_INPUT)
 	uint2 output_dimensions;
 	ScreenColorUAV.GetDimensions(output_dimensions.x, output_dimensions.y);
 
-	PixelContext pixel_context = (PixelContext)0;
-	pixel_context.mPixelIndex = inDispatchThreadID.xyz;
-	pixel_context.mPixelTotal = uint3(output_dimensions.xy, 1);
-	pixel_context.mReservoirTemporal = true;
+	PixelContext pixel_context					= (PixelContext)0;
+	pixel_context.mPixelIndex					= inDispatchThreadID.xyz;
+	pixel_context.mPixelTotal					= uint3(output_dimensions.xy, 1);
+	pixel_context.mReservoirTemporal			= true;
 
 	Inspect::Initialize(pixel_context);
 	ShaderPrint::Initialize(pixel_context);
@@ -61,10 +61,10 @@ void ReservoirSpatialCS(COMPUTE_SHADER_INPUT)
 	uint2 output_dimensions;
 	ScreenColorUAV.GetDimensions(output_dimensions.x, output_dimensions.y);
 
-	PixelContext pixel_context = (PixelContext)0;
-	pixel_context.mPixelIndex = inDispatchThreadID.xyz;
-	pixel_context.mPixelTotal = uint3(output_dimensions.xy, 1);
-	pixel_context.mReservoirSpatial = true;
+	PixelContext pixel_context					= (PixelContext)0;
+	pixel_context.mPixelIndex					= inDispatchThreadID.xyz;
+	pixel_context.mPixelTotal					= uint3(output_dimensions.xy, 1);
+	pixel_context.mReservoirSpatial				= true;
 
 	Inspect::Initialize(pixel_context);
 	ShaderPrint::Initialize(pixel_context);

@@ -231,16 +231,10 @@ void TraceRay(inout PixelContext ioPixelContext)
 				else // Ray hit a surface
 				{
 					// Sample light (NEE) / [Mitsuba] Emitter sampling, before mThroughput updated
-					bool sample_light = GetSampleMode() == SampleMode::Light || GetSampleMode() == SampleMode::MIS;
-					bool direct_reference = mConstants.mReSTIR.mDirectReferenceSampleCount > 0;
+					bool sample_light						= GetSampleMode() == SampleMode::Light || GetSampleMode() == SampleMode::MIS;
+					bool direct_reference					= mConstants.mReSTIR.mDirectReferenceSampleCount > 0;
 					if (direct_reference)
-					{
-						if (ioPixelContext.mReservoirUse && path_context.mRecursionDepth == 0 && path_context.mRecursionDepth < mConstants.mRecursionDepthCountMax && path_context.mMediumInstanceID == InvalidInstanceID && !hit_context.DiracDeltaDistribution())
-						{
-							float3 direct_emission = EstimateDirectLightingReference(hit_context, path_context, path_context.mRandomState, mConstants.mReSTIR.mDirectReferenceSampleCount);
-							path_context.mEmission += path_context.mThroughput * direct_emission;
-						}
-					}
+						AccumulateDirectLightingReference(hit_context, ioPixelContext, path_context);
 					else if (mConstants.mLightCount > 0 &&											// No light -> no light sample
 						!hit_context.DiracDeltaDistribution() &&								// Current hit is DiracDeltaDistribution -> no light sample
 						sample_light &&															// BSDF mode -> no light sample

@@ -452,18 +452,7 @@ void sRender()
 		gCommandQueue->ExecuteCommandLists(1, reinterpret_cast<ID3D12CommandList* const*>(&gCommandList));
 	}
 
-	if (gRenderValidation.IsEnabled() && gRenderValidation.ExitCode() == 0)
-	{
-		std::string capture_error;
-		if (!gRenderValidation.CaptureFrame(gCommandQueue, gRenderer.mRuntime.mScreenColorTexture.mResource.Get(), static_cast<uint>(gConstants.mCurrentFrameIndex), gConstants.mCurrentFrameWeight, capture_error))
-		{
-			gTrace(std::format("Render validation capture failed: {}\n", capture_error));
-			gRenderValidation.Fail(4, capture_error);
-			gHeadlessDone = true;
-		}
-		else if (gRenderValidation.IsComplete())
-			gHeadlessDone = true;
-	}
+	gCaptureValidationFrame();
 
 	gCaptureRequestedTexture();
 

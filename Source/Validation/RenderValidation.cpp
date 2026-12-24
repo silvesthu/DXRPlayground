@@ -1,4 +1,5 @@
 #include "RenderValidation.h"
+#include "Renderer/Renderer.h"
 
 #include <cmath>
 #include <cwchar>
@@ -66,6 +67,22 @@ namespace
 }
 
 RenderValidation gRenderValidation;
+
+void gCaptureValidationFrame()
+{
+    if (!gRenderValidation.IsEnabled() || gRenderValidation.ExitCode() != 0)
+        return;
+
+    std::string capture_error;
+    if (!gRenderValidation.CaptureFrame(gCommandQueue, gRenderer.mRuntime.mScreenColorTexture.mResource.Get(), static_cast<uint>(gConstants.mCurrentFrameIndex), gConstants.mCurrentFrameWeight, capture_error))
+    {
+        gTrace(std::format("Render validation capture failed: {}\n", capture_error));
+        gRenderValidation.Fail(4, capture_error);
+        gHeadlessDone = true;
+    }
+    else if (gRenderValidation.IsComplete())
+        gHeadlessDone = true;
+}
 
 void RenderValidation::Fail(int inExitCode, std::string_view inMessage)
 {

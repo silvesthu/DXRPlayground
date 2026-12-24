@@ -358,6 +358,7 @@ void DefaultRendering::Render(ID3D12GraphicsCommandList4* command_list, ID3D12Re
 		gCloud.Render(command_list);
 	}
 
+	// Fluid
 	gFluid.Render(command_list);
 
 	// Texture Generator
@@ -428,6 +429,7 @@ void DefaultRendering::Render(ID3D12GraphicsCommandList4* command_list, ID3D12Re
 		gBarrierUAV(command_list, nullptr);
 	}
 
+	// ReSTIR
 	gRenderer.mRuntime.mReSTIR.Render(command_list);
 
 	// RayQuery
