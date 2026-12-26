@@ -20,7 +20,8 @@ param(
     [double]$MeanTolerance = 0.00001,
     [double]$RmseTolerance = 0.0001,
     [double]$MaxTolerance = 0.001,
-    [double]$SensitivityTolerance = 0.000001
+    [double]$SensitivityTolerance = 0.000001,
+    [switch]$BitwiseLegacy
 )
 
 $ErrorActionPreference = 'Stop'
@@ -58,6 +59,9 @@ if ($InitialSamples -gt 0) {
     foreach ($spec in $cases) { $spec.initial = $InitialSamples }
 }
 if (!$Mode) { throw 'Specify -Mode Record, Compare, or CompareArtifacts.' }
+if ($BitwiseLegacy -and ($Mode -eq 'Record' -or !$BaselineDir -or $ComparisonKind -ne 'self-regression' -or $ValidationFlag -ne '--validate')) {
+    throw '-BitwiseLegacy requires -Mode Compare or CompareArtifacts, --validate and -BaselineDir pointing to a known-good local replay run with report.json.'
+}
 if ($Width -lt 1 -or $Height -lt 1 -or $SettledFrames -lt 2 -or $TimeoutSeconds -lt 1 -or $InitialSamples -lt 0 -or $InitialSamples -gt 8) { throw 'Dimensions, frames, and timeout must be positive; settled frames must be at least 2.' }
 if ($MeanTolerance -lt 0 -or $RmseTolerance -lt 0 -or $MaxTolerance -lt 0 -or $SensitivityTolerance -lt 0) { throw 'Tolerances must be nonnegative.' }
 if ($Mode -eq 'Record' -and !$BaselineName) { throw 'Record requires an explicit new -BaselineName.' }
@@ -202,6 +206,40 @@ function Read-Case([string]$root, $spec, [bool]$fresh, [datetime]$started) {
     }
     return [pscustomobject]@{ manifest=$m; first=$images.first; settled=$images.settled }
 }
+function Read-BitwiseRun([string]$dir, [string]$role) {
+    $path = Join-Path $dir 'report.json'
+    Require (Test-Path -LiteralPath $path -PathType Leaf) "Missing $role run report: $path. Use a recorded local Legacy replay run directory."
+    $runReport = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    Require ($runReport.schemaVersion -eq 1 -and $runReport.mode -in @('Record', 'Compare') -and
+        ($role -ne 'baseline' -or $runReport.status -eq 'PASS')) "Invalid $role run report: $path"
+    return $runReport
+}
+
+function Compare-FrameBits([string]$baseline, [string]$candidate) {
+    $a = (Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash
+    $b = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash
+    $result = [ordered]@{ baselineSha256=$a; candidateSha256=$b; firstDifference=$null }
+    if ($a -ne $b) {
+        $before = [IO.File]::ReadAllBytes($baseline)
+        $after = [IO.File]::ReadAllBytes($candidate)
+        Require ($before.Length -eq $after.Length) 'Frame size changed during bitwise comparison'
+        for ($offset = 0; $offset -lt $before.Length; $offset += 4) {
+            $expected = [BitConverter]::ToUInt32($before, $offset)
+            $actual = [BitConverter]::ToUInt32($after, $offset)
+            if ($expected -eq $actual) { continue }
+            $pixel = $offset -shr 4
+            $result.firstDifference = [pscustomobject]@{
+                x=$pixel % $Width; y=[int][math]::Floor($pixel / $Width)
+                channel=[string]('RGBA'[($offset -shr 2) % 4])
+                baselineWord=('0x{0:X8}' -f $expected); candidateWord=('0x{0:X8}' -f $actual)
+            }
+            break
+        }
+        Require ($null -ne $result.firstDifference) 'Frame bytes changed during bitwise comparison'
+    }
+    return [pscustomobject]$result
+}
+
 function Seed-Policy-Key($c) {
     $old = 'PixelContext::RandomSeed=(x*1973+y*9277+frameIndex*26699)|1; fresh process starts frameIndex at 0'
     $new = 'base=(x*1973+y*9277+frameIndex*26699)|1; nonzero seedIndex XORs seedIndex*0x9e3779b9; seedIndex=0 preserves base; fresh process starts frameIndex at 0'
@@ -337,6 +375,36 @@ $report = [ordered]@{
 }
 if ($Mode -eq 'Record') { $report.kind='regression-baseline'; $report.candidate=$BaselineDir }
 if ($Mode -eq 'CompareArtifacts') { $report.kind='artifact-difference' }
+if ($BitwiseLegacy) {
+    $baselineRun = Read-BitwiseRun $BaselineDir 'baseline'
+    $candidateRun = if ($Mode -eq 'CompareArtifacts') { Read-BitwiseRun $CandidateDir 'candidate' } else { $report }
+    foreach ($record in @(@{role='baseline'; data=$baselineRun}, @{role='candidate'; data=$candidateRun})) {
+        $runCapture = $record.data.capture
+        foreach ($field in @('width', 'height', 'settledFrames', 'initialSamplesOverride', 'validationFlag', 'caseFileSha256')) {
+            Require ($null -ne $runCapture.$field -and $runCapture.$field -ceq $report.capture.$field) "Bitwise Legacy $($record.role) run $field mismatch."
+        }
+        $provenance = $record.data.provenance
+        Require ($provenance.machine -and $provenance.gpu -and
+            $provenance.executableSha256 -match '^[0-9A-Fa-f]{64}$') "Missing Bitwise Legacy $($record.role) machine, GPU or executable provenance."
+        foreach ($adapter in $provenance.gpu) {
+            Require ($adapter.name -and $adapter.driver) "Missing Bitwise Legacy $($record.role) GPU name or driver."
+        }
+        if ($record.role -eq 'baseline' -or $Mode -eq 'CompareArtifacts') {
+            foreach ($spec in $cases) {
+                Require ($spec.name -in @($record.data.cases.name)) "Bitwise Legacy $($record.role) run did not capture $($spec.name)."
+            }
+        }
+    }
+    $beforeGpu = @($baselineRun.provenance.gpu | Sort-Object name,driver | ConvertTo-Json -Compress)
+    $afterGpu = @($candidateRun.provenance.gpu | Sort-Object name,driver | ConvertTo-Json -Compress)
+    Require ($baselineRun.provenance.machine -ieq $candidateRun.provenance.machine -and
+        ($beforeGpu -join '') -ceq ($afterGpu -join '')) 'Bitwise Legacy requires matching recorded machine, GPU and driver.'
+    $report.bitwiseLegacy = $true
+    if ($Mode -eq 'CompareArtifacts') {
+        $replay = $replay.Replace(' -Mode Compare ', ' -Mode CompareArtifacts ') + ' -CandidateDir "' + $CandidateDir + '"'
+    }
+    $report.replayCommand = $replay + ' -BitwiseLegacy'
+}
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $captures = @{}
 $failed = $false; $fatal = $false
@@ -368,11 +436,28 @@ foreach ($spec in $cases) {
         else {
             $reference = Read-Case $BaselineDir $spec $false ([datetime]::MinValue)
             Require ((Config-Key $reference.manifest $spec) -eq (Config-Key $current.manifest $spec)) "Effective scene/configuration mismatch for $($spec.name)"
+            $bitFailures = @()
+            if ($BitwiseLegacy) {
+                Require (!$reference.manifest.mitsuba -and !$current.manifest.mitsuba -and
+                    ($current.manifest.output.channels -join '') -ceq 'RGBA' -and
+                    $null -ne $reference.manifest.effectiveConfig.emissionBoost -and
+                    $reference.manifest.effectiveConfig.emissionBoost -ceq $current.manifest.effectiveConfig.emissionBoost) "Bitwise Legacy capture format or configuration mismatch for $($spec.name)."
+            }
             foreach ($frame in @('first','settled')) {
                 $diff = Join-Path (Join-Path (Join-Path $run 'diff') $spec.name) "$frame.diff.rgba32f"
                 $result[$frame] = Measure-Images $reference.$frame $current.$frame $preExposure $diff
+                if ($BitwiseLegacy) {
+                    Require ($null -ne $reference.manifest.captures.$frame.frameWeight -and
+                        $reference.manifest.captures.$frame.frameWeight -ceq $current.manifest.captures.$frame.frameWeight) "Bitwise Legacy $frame frame weight mismatch for $($spec.name)."
+                    $file = Join-Path $spec.name "$frame.rgba32f"
+                    $bits = Compare-FrameBits (Join-Path $BaselineDir $file) (Join-Path $report.candidate $file)
+                    $result[$frame] | Add-Member -NotePropertyName bitwise -NotePropertyValue $bits
+                    $d = $bits.firstDifference
+                    if ($d) { $bitFailures += "$frame mismatch at ($($d.x), $($d.y)) $($d.channel) $($d.baselineWord) -> $($d.candidateWord)" }
+                }
             }
-            $result.status = if ($result.first.status -eq 'PASS' -and $result.settled.status -eq 'PASS') { 'PASS' } else { 'FAIL' }
+            if ($bitFailures.Count) { $result.error = "Bitwise Legacy $($spec.name) " + ($bitFailures -join ', ') }
+            $result.status = if (!$bitFailures.Count -and $result.first.status -eq 'PASS' -and $result.settled.status -eq 'PASS') { 'PASS' } else { 'FAIL' }
         }
     } catch {
         $result.status='FAIL'; $result.error=$_.Exception.Message
